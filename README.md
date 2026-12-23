@@ -21,6 +21,7 @@ Hush records your meetings, writes the transcript, tells speakers apart, and tur
 - **Your own note styles,** next to the built-in ones.
 - **Action items** from all meetings in one list.
 - **Live captions, calendar, call detection and dictation** into any app with Ctrl+Alt+Space, or the next free shortcut (Windows).
+- **Stays out of the way.** Close the window and Hush waits near the clock, ready to offer a recording when a call starts. You can switch that off.
 - **Import** audio, video, subtitles and text. **Export** to Word, PDF, Markdown, SRT and a web page that opens anywhere.
 - **Works with your tools** through a local MCP server (read only unless you allow changes), a command line and a signed webhook that carries only a meeting id.
 
@@ -31,6 +32,14 @@ Hush records your meetings, writes the transcript, tells speakers apart, and tur
 Six rooms, each with a day and a night. Slide the lamp to any colour, choose how the line is drawn, the typeface and size of your notes, and a wide or slim sidebar. Touch the line on the home page: it is a string.
 
 Everything is one shortcut away: `Ctrl+K` opens the command bar to find a meeting, ask a question or run an action.
+
+## Install
+
+**Windows:** download `Hush-Setup.exe` from the [latest release](https://github.com/gege010/hush/releases/latest) and open it. It needs no administrator, adds Hush to the Start menu, and keeps itself up to date after that. The app is not signed yet, so Windows may show a blue notice: choose **More info**, then **Run anyway**.
+
+**macOS (Apple silicon):** open `Hush-macOS-arm64.dmg` from the same page and drag Hush to Applications. The first time, right-click Hush and choose **Open**.
+
+On first start Hush looks at your hardware, suggests models that fit, and downloads them once. After that it works offline. Uninstalling asks before it removes the models, and never touches your meetings.
 
 ## Requirements
 
@@ -43,9 +52,9 @@ Everything is one shortcut away: `Ctrl+K` opens the command bar to find a meetin
 
 The code also has macOS (Apple silicon) support, but it has not been tried on a real Mac yet. macOS needs a virtual audio device to record the sound of a call.
 
-## Start
+## Run from source
 
-Run from source with Python 3.11:
+With Python 3.11:
 
 ```powershell
 git clone https://github.com/gege010/hush
@@ -55,21 +64,20 @@ python -m venv .venv
 .venv\Scripts\python -m hush
 ```
 
-On first start Hush looks at your hardware, suggests models that fit, and downloads them once. After that it works offline.
-
-To build an app folder: `pip install pyinstaller`, then `python -m PyInstaller --noconfirm Hush.spec`.
+To build the app: `pip install pyinstaller`, then `python -m PyInstaller --noconfirm Hush.spec`. With [Inno Setup](https://jrsoftware.org/isinfo.php), `iscc packaging\Hush.iss` turns it into the installer.
 
 ## Models
 
 | Job | Choices |
 | --- | --- |
 | Notes and Ask | Qwen3 1.7B, Gemma 4 E2B, Qwen3 4B, Gemma 4 E4B (Apache-2.0), run by [llama.cpp](https://github.com/ggml-org/llama.cpp) |
-| Transcription | Whisper Base, Small, Large v3 Turbo (MIT), run by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) |
+| Fast transcription, 25 European languages | [Parakeet v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC-BY-4.0), run by sherpa-onnx. Other languages go to Whisper on their own |
+| Transcription, 100 languages | Whisper Base, Small, Large v3 Turbo (MIT), run by [faster-whisper](https://github.com/SYSTRAN/faster-whisper) |
 | Speakers | pyannote segmentation 3.0 and CAM++, run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) |
 
 Downloads are pinned to an exact version, and large files are verified with SHA-256.
 
-On a laptop with a Ryzen 5 7535HS and an RTX 4050, notes for a short sample meeting took about 13 seconds and answers less than a second with Gemma 4 E2B. Whisper Small ran at about 3 to 4 times real time on the processor.
+On a laptop with a Ryzen 5 7535HS and an RTX 4050, notes for a short sample meeting took about 13 seconds and answers less than a second with Gemma 4 E2B. On the processor, Whisper Small transcribed a 40 second sample at about 8 times real time and Parakeet at about 18 times.
 
 ## Use it from other tools
 

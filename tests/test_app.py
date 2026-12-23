@@ -156,6 +156,8 @@ class AppTests(unittest.TestCase):
     def test_every_dialog_has_a_panel_around_its_words(self):
         self.hush.set("calm", True)          # no animation, so each dialog is fully open at once
         self.addCleanup(self.hush.set, "calm", False)
+        self.window.setProperty("page", "settings")          # built when first opened
+        self.app.processEvents()
         seen = 0
         for item in self.window.findChildren(QObject):
             if item.metaObject().className().startswith("Dialogue"):

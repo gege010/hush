@@ -21,6 +21,7 @@ Hush merekam rapat, menulis transkrip, membedakan pembicara, lalu menyusun catat
 - **Gaya catatan buatan sendiri** di samping yang bawaan.
 - **Tindak lanjut** dari semua rapat dalam satu daftar.
 - **Transkrip langsung, kalender, deteksi panggilan, dan dikte** ke aplikasi apa pun dengan Ctrl+Alt+Spasi atau pintasan cadangannya (Windows).
+- **Tidak mengganggu.** Tutup jendelanya dan Hush menunggu di dekat jam, siap menawarkan rekaman saat panggilan dimulai. Ini bisa dimatikan.
 - **Impor** audio, video, subtitle, dan teks. **Ekspor** ke Word, PDF, Markdown, SRT, dan halaman web.
 - **Terhubung ke alat lain** lewat server MCP lokal, baris perintah, dan webhook bertanda tangan.
 
@@ -32,7 +33,11 @@ Ada enam ruang, masing-masing dengan siang dan malam. Geser lampu ke warna apa p
 
 ## Memulai
 
+Unduh `Hush-Setup.exe` dari [rilis terbaru](https://github.com/gege010/hush/releases/latest), lalu buka. Tidak perlu akses administrator, dan setelah itu Hush memperbarui dirinya sendiri. Aplikasi belum bertanda tangan digital, jadi Windows mungkin menampilkan peringatan biru: pilih **Info selengkapnya**, lalu **Tetap jalankan**.
+
 Perlu Windows 10 64-bit, memori 8 GB (nyaman di 16 GB), dan ruang 2,5 sampai 5 GB. GPU tidak wajib. Dukungan macOS sudah ditulis, tetapi belum dicoba di Mac sungguhan.
+
+Untuk menjalankan dari kode sumber dengan Python 3.11:
 
 ```powershell
 git clone https://github.com/gege010/hush

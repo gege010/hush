@@ -184,8 +184,9 @@ Window {
             }
             MeetingView { anchors.fill: parent; visible: win.page === "meeting"; onVisibleChanged: if (!visible) pause(); onGone: if (win.page === "meeting") win.go("meetings") }
             RecordView { id: recordView; anchors.fill: parent; visible: win.page === "record" }
-            SettingsView { anchors.fill: parent; visible: win.page === "settings" }
-            SetupView { anchors.fill: parent; visible: win.page === "setup"; onLeave: { hush.set("setup_seen", true); win.go("home") } }
+            // Built when first opened, so Hush starts faster.
+            Loader { anchors.fill: parent; visible: win.page === "settings"; property bool seen: false; onVisibleChanged: if (visible) seen = true; active: seen; sourceComponent: SettingsView {} }
+            Loader { anchors.fill: parent; visible: win.page === "setup"; property bool seen: false; onVisibleChanged: if (visible) seen = true; active: seen; sourceComponent: SetupView { onLeave: { hush.set("setup_seen", true); win.go("home") } } }
         }
         DropArea {
             id: drop

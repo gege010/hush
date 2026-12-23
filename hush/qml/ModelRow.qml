@@ -4,11 +4,12 @@ Item {
     id: r
     property var m: ({})
     width: parent ? parent.width : 600
-    height: 66
+    height: r.m.note ? 86 : 66
     Column {
         anchors.verticalCenter: parent.verticalCenter; spacing: 3; width: parent.width - 260
         Label { text: r.m.name; font.pixelSize: Theme.reading; font.weight: Font.DemiBold; width: parent.width }
-        Label { text: r.m.size + "   " + (r.m.kind === "notes" || r.m.kind === "speech" ? r.m.fit : r.m.license) + (r.m.note ? "   " + r.m.note : ""); color: Theme.soft; font.pixelSize: Theme.px(13); width: parent.width }
+        Label { text: r.m.size + "   " + (r.m.kind === "notes" || r.m.kind === "speech" ? r.m.fit : r.m.license); color: Theme.soft; font.pixelSize: Theme.px(13); width: parent.width }
+        Label { visible: !!r.m.note; text: r.m.note || ""; color: Theme.soft; font.pixelSize: Theme.px(13); width: parent.width + 60 }
     }
     Row {
         anchors { right: parent.right; verticalCenter: parent.verticalCenter }

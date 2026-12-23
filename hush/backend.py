@@ -999,7 +999,13 @@ class Backend(QObject):
 
     def _memory(self):
         if not hasattr(self, "_gb"):
-            self._gb, self._gpu = hardware.memory_gb(), hardware.nvidia_gb()
+            # Asking the graphics driver takes almost a second, so the last answer is used and checked in the background.
+            kept = self.store.value("gpu_gb")
+            self._gb, self._gpu = hardware.memory_gb(), hardware.nvidia_gb() if kept is None else float(kept)
+            if kept is None:
+                self.store.setValue("gpu_gb", self._gpu)
+            else:
+                threading.Thread(target=lambda: (now := hardware.nvidia_gb()) and self.on_main(lambda: self.store.setValue("gpu_gb", now)), daemon=True).start()
         return self._gb
 
     @Property("QVariantMap", notify=modelsChanged)

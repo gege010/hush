@@ -33,10 +33,12 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 | `hush/backend.py` | The only object QML talks to (`hush`). Background jobs, settings, meeting life cycle |
 | `hush/library.py` | SQLite, search, migration from version 1 |
 | `hush/audio.py` | Recording, off the record, hush back, import, waveform |
-| `hush/speech.py`, `voices.py` | Whisper, live captions, echo removal, who spoke |
+| `hush/speech.py`, `voices.py` | Whisper and Parakeet, live captions, echo removal, who spoke |
 | `hush/engine.py`, `hardware.py`, `catalog.py` | llama-server life cycle with GPU fallback, model choice, pinned downloads |
 | `hush/notes.py`, `ask.py` | Notes as JSON then Markdown, retrieval and checked citations |
 | `hush/meetings.py`, `detect.py`, `dictate.py`, `roster.py` | Calendar, call detection, dictation, participant names from `extension/` |
+| `hush/system.py` | One running copy, tray exit, start with Windows, updates, problem log |
+| `packaging/`, `Hush.spec` | Inno Setup installer, its real install test `try_setup.ps1`, the app build |
 | `hush/export.py`, `share.py` | DOCX, PDF, MD, SRT; webhook, CLI, MCP server |
 | `hush/strings.py` | Every word in the interface, both languages |
 | `hush/qml/` | Interface. Tokens live in `Theme.qml`, color rooms in `rooms.js`; rules in `docs/DESIGN.md`. `Main.qml` draws the window frame, `Command.qml` the command bar, `QuietLine.qml` the line, `Print.qml` the voice print |
@@ -57,6 +59,10 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
 - `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.
+- Closing the window only hides it. To end Hush use `QGuiApplication.exit()`: `quit()` asks the window, which refuses.
+- In `Main.qml` an `id` wins over a window function with the same name. Write `win.hide()`, not `hide()`.
+- `av` and `huggingface_hub` are replaced by empty modules in `speech.py` and are not shipped. Decode with `audio.decode`.
+- A release: raise `__version__`, push a tag `vX.Y.Z`. GitHub builds, installs, updates and uninstalls it for real, then leaves a draft release. The in-app update only sees published releases.
 - The library folder is still called `Hush Studio` so version 1 users keep their meetings.
 
 `docs/ROADMAP.md` lists what is next. `.arsip/` is the owner's private archive of version 1: ignored by git, never a source to import from.
