@@ -9,11 +9,12 @@ Item {
     signal importFile()
     signal askFolder()
     function focusSearch() { search.forceActiveFocus() }
-    Label { id: head; x: 48; y: 34; text: view.folder || hush.t.all_meetings; font.pixelSize: Theme.heading; font.weight: Font.Medium; font.letterSpacing: -0.5; width: parent.width - 560 }
+    Label { id: head; x: 48; y: 34; text: view.folder || hush.t.all_meetings; font.pixelSize: Theme.heading; font.weight: Font.Medium; font.letterSpacing: -0.5; width: tools.x - x - 16 }
     Row {
+        id: tools
         anchors { right: parent.right; rightMargin: 40; verticalCenter: head.verticalCenter }
         spacing: 6
-        Field { id: search; icon_: "search"; placeholderText: hush.t.search; width: 220; onTextChanged: hush.find(text) }
+        Field { id: search; icon_: "search"; placeholderText: hush.t.search; width: Math.max(130, Math.min(220, view.width - 570)); onTextChanged: hush.find(text) }
         Seg { options: [{ id: "1", name: hush.t.covers }, { id: "", name: hush.t.rows }]; value: view.shelf ? "1" : ""; onPicked: id => hush.set("shelf", id === "1"); anchors.verticalCenter: parent.verticalCenter }
         Btn { visible: view.folder !== ""; icon_: "ask"; tip: hush.t.ask; onClicked: view.askFolder(); anchors.verticalCenter: parent.verticalCenter }
         Btn { icon_: "file"; tip: hush.t.import; onClicked: view.importFile(); anchors.verticalCenter: parent.verticalCenter }

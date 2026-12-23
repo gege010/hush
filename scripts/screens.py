@@ -52,6 +52,8 @@ hush.set("setup_seen", True)
 for pair in os.environ.get("LOOK", "").split():          # LOOK="room=theatre line=bars"
     hush.set(*pair.split("="))
 window = engine.rootObjects()[0]
+if os.environ.get("SIZE"):          # SIZE=940x540, the smallest window
+    window.setGeometry(40, 40, *map(int, os.environ["SIZE"].split("x")))
 steps = []
 for page in pages:
     name, _, extra = page.partition(":")

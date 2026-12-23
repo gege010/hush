@@ -12,8 +12,10 @@ Window {
     readonly property bool mac: Qt.platform.os === "osx"
     readonly property bool slim: hush.settings.slim
     readonly property bool off: !!hush.recording.off
-    width: 1220; height: 800
-    minimumWidth: 980; minimumHeight: 640
+    // A small laptop screen (1366 x 768 at 125%) has about 1090 x 560 left beside the taskbar.
+    readonly property var desk: Qt.application.screens[0]
+    width: Math.max(minimumWidth, Math.min(1220, desk.width - 40)); height: Math.max(minimumHeight, Math.min(800, desk.height - 100))
+    minimumWidth: 940; minimumHeight: 540
     visible: false
     title: "Hush"
     color: Theme.room

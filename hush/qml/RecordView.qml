@@ -69,8 +69,8 @@ Item {
             anchors.centerIn: parent; spacing: 4
             Btn { text: rec.r.off ? hush.t.back_on : hush.t.off_record; icon_: "quiet"; kind: rec.r.off ? "filled" : "soft"; implicitHeight: 42; onClicked: hush.toggleOffRecord() }
             Btn { text: hush.t.hush_30; icon_: "hush"; implicitHeight: 42; onClicked: { hush.hushBack(); line.pluck(line.width * 0.5, -0.3) } }
-            Btn { text: hush.t.mark; icon_: "mark"; implicitHeight: 42; onClicked: rec.mark() }
-            Btn { text: rec.r.paused ? hush.t.resume : hush.t.pause; icon_: rec.r.paused ? "play" : "pause"; implicitHeight: 42; onClicked: hush.togglePause() }
+            Btn { text: rec.width < 780 ? "" : hush.t.mark; tip: text ? "" : hush.t.mark; icon_: "mark"; implicitHeight: 42; onClicked: rec.mark() }
+            Btn { readonly property string says: rec.r.paused ? hush.t.resume : hush.t.pause; text: rec.width < 780 ? "" : says; tip: text ? "" : says; icon_: rec.r.paused ? "play" : "pause"; implicitHeight: 42; onClicked: hush.togglePause() }
             Btn { kind: "filled"; text: hush.t.finish; icon_: "stop"; implicitHeight: 42; onClicked: { hush.setJottings(rec.r.uid, jot.text); hush.setTitle(rec.r.uid, title.text); hush.finish(true) } }
         }
     }

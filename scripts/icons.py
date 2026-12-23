@@ -1,9 +1,9 @@
-"""Rebuild assets/hush.ico, hush.icns and the extension icon from assets/hush.svg."""
+"""Rebuild assets/hush.ico, hush.icns, the installer pictures and the extension icon from assets/hush.svg."""
 from pathlib import Path
 import struct
 
-from PySide6.QtCore import QBuffer, QIODevice, Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtCore import QBuffer, QIODevice, QRectF, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
 root = Path(__file__).resolve().parent.parent
@@ -33,4 +33,18 @@ for size, data in zip(sizes, images):
 parts = b"".join(kind + struct.pack(">I", len(data) + 8) + data for kind, data in ((k, png(s)) for k, s in (
     (b"icp4", 16), (b"icp5", 32), (b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024))))
 (root / "assets/hush.icns").write_bytes(b"icns" + struct.pack(">I", len(parts) + 8) + parts)
+
+
+def picture(name, width, height, mark, ground):
+    """A flat picture for the installer, which only takes BMP."""
+    image = QImage(width, height, QImage.Format.Format_RGB32)
+    image.fill(QColor(ground))
+    painter = QPainter(image)
+    drawing.render(painter, QRectF((width - mark) / 2, (height - mark) / 2, mark, mark))
+    painter.end()
+    image.save(str(root / "packaging" / name), "BMP")
+
+
+picture("small.bmp", 138, 140, 112, "#ffffff")
+picture("side.bmp", 328, 628, 168, "#e3eae5")
 (root / "extension/icon.png").write_bytes(png(128))
