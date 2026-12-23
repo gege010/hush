@@ -1,0 +1,5 @@
+#!/bin/sh
+# Commits belong to the person who makes them: drop any AI co-author or "generated with" line.
+sed -i.bak -E '/^Co-Authored-By:.*(claude|anthropic)/Id; /Generated with.*Claude/Id' "$1" 2>/dev/null ||
+  { grep -viE '^Co-Authored-By:.*(claude|anthropic)|Generated with.*Claude' "$1.bak" > "$1"; }
+rm -f "$1.bak"

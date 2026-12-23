@@ -1,0 +1,101 @@
+"""Render screens from sample data without touching the real library.
+python scripts/screens.py OUT_FOLDER light|dark id|en PAGE..."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(root), str(root / "scripts")]
+out, look, language, pages = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
+home = tempfile.mkdtemp()
+import numpy as np
+from hush import paths
+os.environ.setdefault("HUSH_MODELS", str(paths.models_dir()))
+os.environ["HUSH_HOME"] = home
+from PySide6.QtCore import QTimer
+import PySide6.QtQuick  # so the window is wrapped as a QQuickWindow
+import traceback
+sys.excepthook = lambda *e: (traceback.print_exception(*e), os._exit(1))
+from hush import audio, library, notes
+from hush.app import build
+from sample import NOTES, TALK
+
+out.mkdir(parents=True, exist_ok=True)
+lib = library.Library(paths.library_dir())
+lib.new("Riset pengguna kota" if language == "id" else "City user research", "Zoom")
+lib.new("Ide kampanye musim hujan" if language == "id" else "Rainy season campaign", "", folder="Marketing")
+uid = lib.new("Peluncuran aplikasi Kebun", "Google Meet", folder="Kebun")
+rows = library.parse_transcript(TALK)
+rows[-1]["end"] = 158
+lib.set_segments(uid, rows)
+lib.update(uid, notes=NOTES, duration=160, jottings="Tanya Sari soal survei harga")
+lib.set_tasks(uid, notes.tasks_from(NOTES))
+lib.remember(uid, "Kapan aplikasinya diluncurkan?", "Tanggal 15 Januari, dengan sinkronisasi offline sebagai versi beta [1].", '[{"meeting":"%s","start":58,"title":"Peluncuran aplikasi Kebun","label":"00:58"}]' % uid)
+noise = np.random.default_rng(4)
+wav = audio.WavFile(lib.folder(uid) / "mic.wav")
+for second in range(160):
+    loud = 0 if 97 < second < 101 else 0.05 + 0.4 * abs(np.sin(second * 0.7)) * noise.random()
+    wav.write(noise.normal(0, loud * 9000, 16000).clip(-32000, 32000))
+wav.close()
+lib.db.execute("INSERT INTO quiet VALUES (?,?,?)", (uid, 97, 101))
+lib.db.commit()
+lib.close()
+app, engine, hush = build(background=False)
+hush.set("ui_language", language)
+hush.set("appearance", look)
+hush.set("setup_seen", True)
+window = engine.rootObjects()[0]
+steps = []
+for page in pages:
+    name, _, extra = page.partition(":")
+
+    def show(name=name, extra=extra):
+        if name == "meeting":
+            hush.open(uid)
+            from PySide6.QtQuick import QQuickItem
+            view = next(i for i in window.findChildren(QQuickItem) if i.metaObject().className().startswith("MeetingView"))
+            view.setProperty("panel", int(extra or 0))
+            view.setProperty("position", 60.0)
+        elif name == "record":
+            from hush.audio import Recorder
+
+            class Fake(Recorder):
+                def level(self):
+                    import math, time
+                    return 0.12 * abs(math.sin(time.monotonic() * 2.2)) * abs(math.sin(time.monotonic() * 0.9)) + 0.004
+                def stop(self): return 0
+            import time
+            hush.rec, hush.rec_uid = Fake(home), uid
+            hush.rec.began = time.monotonic() - 754
+            hush.live = object()
+            hush.rec_lines = [r | {"clock": library.clock(r["start"]), "voice": i % 2} for i, r in enumerate(rows[:6])]
+            hush.ticker.start()
+            hush.recordingChanged.emit(); hush.linesChanged.emit()
+        else:
+            if hush.rec:
+                hush.rec = hush.live = None
+                hush.recordingChanged.emit()
+            window.setProperty("page", name)
+            if name == "ask": hush.setScope("*")
+            if name == "settings":
+                from PySide6.QtQuick import QQuickItem
+                next(i for i in window.findChildren(QQuickItem) if i.metaObject().className().startswith("SettingsView")).setProperty("tab", int(extra or 0))
+
+    def shoot(page=page):
+        window.grabWindow().save(str(out / f"{page.replace(':', '-')}-{look}-{language}.png"))
+    steps += [(show, 1700 if name == "record" else 900), (shoot, 50)]
+
+
+def run():
+    if not steps:
+        hush.rec = None
+        hush.shutdown()
+        return app.exit()
+    action, wait = steps.pop(0)
+    action()
+    QTimer.singleShot(wait, run)
+
+
+QTimer.singleShot(600, run)
+app.exec()

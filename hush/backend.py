@@ -1,0 +1,1046 @@
+"""Everything the interface can see and do. QML talks to this object and nothing else."""
+from datetime import datetime, timedelta, timezone
+import json
+import locale
+from pathlib import Path
+import queue
+import shutil
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Property, Signal, Slot, Qt
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+
+from . import ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech
+from .engine import Engine
+from .library import Library, clock, parse_transcript
+from .roster import RosterBridge, meeting_room
+from .strings import TEXT, table
+
+DEFAULTS = {"ui_language": "", "appearance": "system", "name": "", "auto_notes": True, "speech_model": "", "notes_model": "", "language": "",
+            "notes_language": "auto", "template": "general", "custom_style": "", "vocabulary": "", "diarize": True, "live": True, "detect": True,
+            "auto_stop": True, "keep_audio": True, "dictation": False, "calendar": "", "hook_url": "", "mic": "", "speaker": "", "setup_seen": False}
+ALL = "*"
+
+
+def local_time(stamp):
+    return datetime.fromisoformat(stamp).replace(tzinfo=timezone.utc).astimezone()
+
+
+class Job:
+    def __init__(self, kind, uid, action):
+        self.kind, self.uid, self.action = kind, uid, action
+        self.stop = threading.Event()
+
+
+class Backend(QObject):
+    changed = Signal()              # library content
+    meetingChanged = Signal()
+    recordingChanged = Signal()
+    linesChanged = Signal()
+    levelChanged = Signal()
+    jobChanged = Signal()
+    modelsChanged = Signal()
+    settingsChanged = Signal()
+    textChanged = Signal()
+    upcomingChanged = Signal()
+    chatChanged = Signal()
+    promptChanged = Signal()
+    dictationChanged = Signal()
+    pairingChanged = Signal()
+    toast = Signal(str, arguments=["message"])
+    opened = Signal(str, arguments=["uid"])
+    seek = Signal(float, arguments=["seconds"])
+    _run = Signal(object)
+
+    def __init__(self, root=None, start_background=True):
+        super().__init__()
+        self._run.connect(lambda action: action(), Qt.ConnectionType.QueuedConnection)
+        self.lib = Library(root or paths.library_dir())
+        net.use_ledger(self.lib.root / "network.jsonl")
+        self.store = QSettings(str(self.lib.root / "settings.ini"), QSettings.Format.IniFormat)
+        self.engine = Engine()
+        self._text = table(self.language)
+        self._query, self._folder = "", ""
+        self._uid = ""
+        self._scope = ALL
+        self._draft = None                 # question being answered: scope, question, text
+        self._upcoming = []
+        self._prompt = {}
+        self._dictation = ""
+        self._pairing = {}
+        self.bridge = None
+        self.hook_secret = ""
+        # recording
+        self.rec = self.live = None
+        self.rec_uid = ""
+        self.rec_lines = []
+        self.rec_platform = ""
+        self.call_gone = 0.0
+        self.seen_call = ""
+        self.ticker = QTimer(self)
+        self.ticker.setInterval(40)
+        self.ticker.timeout.connect(self.levelChanged)
+        # work
+        self.jobs, self.job = queue.Queue(), None
+        self.waiting = []
+        self._progress, self._preview = 0.0, ""
+        self.downloads = {}
+        self.hotkey = None
+        self.closing = False
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+        self.watch = QTimer(self)
+        self.watch.setInterval(3000)
+        self.watch.timeout.connect(self._watch)
+        if start_background:
+            self.watch.start()
+            QTimer.singleShot(300, self._resume)
+            QTimer.singleShot(600, self.refreshCalendar)
+            if self.setting("dictation"):
+                self._listen_hotkey(True)
+
+    # Helpers -----------------------------------------------------------------
+
+    def on_main(self, action):
+        self._run.emit(action)
+
+    def setting(self, key):
+        default = DEFAULTS[key]
+        return self.store.value(key, default, type=bool) if isinstance(default, bool) else str(self.store.value(key, default) or "")
+
+    @property
+    def language(self):
+        chosen = self.setting("ui_language")
+        if chosen in ("id", "en"):
+            return chosen
+        if sys.platform == "win32":
+            import ctypes
+            return "id" if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x21 else "en"
+        return "id" if (locale.getlocale()[0] or "").lower().startswith(("id", "indonesian")) else "en"
+
+    def say(self, code, *values):
+        """Show a message by key, or an unknown problem by its text."""
+        key = code if code in TEXT else f"e_{code}"
+        self.toast.emit(self._text[key].format(*values) if key in self._text else self._text["e_unknown"].format(code))
+
+    def explain(self, exc):
+        from urllib.error import URLError
+        if isinstance(exc, ValueError):
+            return str(exc) or "unknown"
+        if isinstance(exc, OSError) and getattr(exc, "errno", 0) == 28:
+            return "disk"
+        if isinstance(exc, (URLError, ConnectionError, TimeoutError)):
+            return "network"
+        return f"{type(exc).__name__}: {exc}"
+
+    def names(self):
+        return {"me": self.setting("name") or self._text["me"], "them": self._text["them"], "speaker": self._text["speaker"]}
+
+    def speech_model(self):
+        have, chosen = speech.available(), self.setting("speech_model")
+        return chosen if chosen in have else (have[-1] if have else "")
+
+    def notes_model(self):
+        have = [m.id for m in catalog.of_kind("notes") if catalog.installed(m.id)] if catalog.installed(catalog.ENGINE.id) else []
+        chosen = self.setting("notes_model")
+        return chosen if chosen in have else (have[-1] if have else "")
+
+    # Text and settings -------------------------------------------------------
+
+    @Property("QVariantMap", notify=textChanged)
+    def t(self):
+        return self._text
+
+    @Property("QVariantMap", notify=settingsChanged)
+    def settings(self):
+        return {key: self.setting(key) for key in DEFAULTS} | {"ui": self.language, "hotkey": self.hotkey.name if self.hotkey else dictate.HOTKEYS[0][0], "can_dictate": dictate.supported(),
+                                                              "can_detect": sys.platform == "win32"}
+
+    @Slot(str, "QVariant")
+    def set(self, key, value):
+        if key not in DEFAULTS:
+            return
+        self.store.setValue(key, value)
+        if key == "ui_language":
+            self._text = table(self.language)
+            self.textChanged.emit()
+            self.changed.emit()
+            self.meetingChanged.emit()
+        if key == "dictation":
+            self._listen_hotkey(bool(value))
+        if key == "calendar":
+            self.refreshCalendar()
+        self.settingsChanged.emit()
+        self.modelsChanged.emit()
+
+    @Slot(str)
+    def setHookSecret(self, value):
+        self.hook_secret = value
+
+    @Property("QVariantList", notify=textChanged)
+    def templates(self):
+        return [{"id": key, "name": self._text["tpl_" + key]} for key in (*notes.TEMPLATES, "custom")]
+
+    # Library -----------------------------------------------------------------
+
+    def _day(self, moment):
+        today = datetime.now().astimezone().date()
+        if moment.date() == today:
+            return self._text["today"]
+        if moment.date() == today - timedelta(days=1):
+            return self._text["yesterday"]
+        months = "Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des" if self.language == "id" else "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+        label = f"{moment.day} {months.split()[moment.month - 1]}"
+        return label if moment.year == today.year else f"{label} {moment.year}"
+
+    def _row(self, meeting):
+        moment = local_time(meeting["created"])
+        first = next((text for kind, text, _ in export.blocks(meeting.get("notes") or "") if kind == "p"), "")
+        busy = self.job and self.job.uid == meeting["id"]
+        state = f"s_{self.job.kind}" if busy else "s_waiting" if meeting["id"] in self.waiting else f"s_{meeting['state']}" if meeting["state"] != "ready" else ""
+        return {"id": meeting["id"], "title": meeting["title"] or self._text["new_meeting"], "platform": meeting["platform"] or "", "folder": meeting["folder"],
+                "day": self._day(moment), "time": moment.strftime("%H:%M" if self.language == "id" else "%I:%M %p").lstrip("0" if self.language == "en" else ""),
+                "length": clock(meeting["duration"]) if meeting["duration"] else "", "summary": export.STAMP.sub("", first).strip(), "state": self._text.get(state, "")}
+
+    @Property("QVariantList", notify=changed)
+    def meetings(self):
+        return [self._row(m) for m in self.lib.list(self._query, self._folder or None)]
+
+    @Property("QVariantList", notify=changed)
+    def recent(self):
+        return [self._row(m) for m in self.lib.list(limit=6)]
+
+    @Property("QStringList", notify=changed)
+    def folders(self):
+        return self.lib.folders()
+
+    @Property("QVariantList", notify=changed)
+    def tasks(self):
+        positions, rows = {}, []
+        for row in sorted(self.lib.tasks(), key=lambda r: r["id"]):
+            index = positions[row["meeting"]] = positions.get(row["meeting"], -1) + 1
+            rows.append({"meeting": row["meeting"], "index": index, "text": row["text"], "owner": row["owner"], "due": row["due"], "done": bool(row["done"]),
+                         "title": row["title"], "at": row["at"] if row["at"] is not None else -1, "created": row["created"]})
+        rows.sort(key=lambda r: r["index"])
+        return sorted(rows, key=lambda r: r["created"], reverse=True)
+
+    @Slot(str)
+    def find(self, query):
+        self._query = query
+        self.changed.emit()
+
+    @Slot(str)
+    def showFolder(self, name):
+        self._folder = name
+        self.changed.emit()
+
+    @Slot(str, str)
+    def move(self, uid, folder):
+        self.lib.update(uid, folder=folder.strip())
+        self.changed.emit()
+        self.meetingChanged.emit()
+
+    @Slot(str)
+    def remove(self, uid):
+        if uid == self.rec_uid or (self.job and self.job.uid == uid):
+            return
+        self.lib.delete(uid)
+        if uid == self._uid:
+            self._uid = ""
+        self.changed.emit()
+        self.meetingChanged.emit()
+
+    @Slot(result=str)
+    def blank(self):
+        uid = self.lib.new(self._text["new_meeting"], folder=self._folder)
+        self.changed.emit()
+        self.open(uid)
+        return uid
+
+    # The open meeting ----------------------------------------------------------
+
+    @Slot(str)
+    def open(self, uid):
+        if not self.lib.get(uid):
+            return
+        self._uid = uid
+        self.meetingChanged.emit()
+        self.chatChanged.emit()
+        self.opened.emit(uid)
+
+    @Slot(str, float)
+    def openAt(self, uid, at):
+        if uid != self._uid:
+            self.open(uid)
+        if at >= 0:
+            self.seek.emit(at)
+
+    @Property("QVariantMap", notify=meetingChanged)
+    def meeting(self):
+        row = self.lib.get(self._uid) if self._uid else None
+        if not row:
+            return {}
+        folder = self.lib.folder(self._uid)
+        files = audio.tracks(folder)
+        rows = self.lib.segments(self._uid)
+        speakers = list(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))
+        return self._row(row) | {
+            "notes": row["notes"], "jottings": row["jottings"], "stale": bool(row["stale"]), "duration": row["duration"], "raw_title": row["title"],
+            "blocks": [{"kind": k, "text": export.inline(t, "at:", "MUTED"), "done": d} for k, t, d in export.blocks(row["notes"])],
+            "segments": [{"id": r["id"], "start": r["start"], "end": r["end"], "clock": clock(r["start"]), "speaker": r["speaker"], "text": r["text"],
+                          "voice": speakers.index(r["speaker"]) if r["speaker"] else -1} for r in rows],
+            "speakers": speakers, "people": self.lib.people(self._uid), "quiet": self.lib.quiet(self._uid),
+            "audio": [QUrl.fromLocalFile(str(p)).toString() for p in files], "has_audio": bool(files),
+            "peaks": self._peaks(self._uid, files), "busy": bool(self.job and self.job.uid == self._uid) or self._uid in self.waiting}
+
+    def _peaks(self, uid, files):
+        if not files or uid == self.rec_uid:
+            return []
+        cached = self.lib.folder(uid) / "peaks.json"
+        if cached.exists():
+            try:
+                return json.loads(cached.read_text())
+            except ValueError:
+                pass
+        values = audio.peaks(self.lib.folder(uid))
+        if values:
+            cached.write_text(json.dumps(values))
+        return values
+
+    @Slot(str, str)
+    def setTitle(self, uid, title):
+        row = self.lib.get(uid)
+        if row and title.strip() and title.strip() != row["title"]:
+            self.lib.update(uid, title=title.strip())
+            self.changed.emit()
+            self.meetingChanged.emit()
+
+    @Slot(str, str)
+    def setJottings(self, uid, text):
+        if self.lib.get(uid):
+            self.lib.update(uid, jottings=text)
+
+    def _save_notes(self, uid, markdown, stale=False):
+        self.lib.update(uid, notes=markdown, stale=int(stale))
+        self.lib.set_tasks(uid, notes.tasks_from(markdown))
+        self.changed.emit()
+        if uid == self._uid:
+            self.meetingChanged.emit()
+
+    @Slot(str, str)
+    def setNotes(self, uid, markdown):
+        row = self.lib.get(uid)
+        if row and markdown != row["notes"]:
+            self._save_notes(uid, markdown, bool(row["stale"]))
+
+    @Slot(str, int, bool)
+    def checkTask(self, uid, index, done):
+        row = self.lib.get(uid)
+        if row:
+            self._save_notes(uid, notes.check_task(row["notes"], index, done), bool(row["stale"]))
+
+    @Slot(int, str)
+    def editSegment(self, segment, text):
+        self.lib.edit_segment(self._uid, segment, text)
+        self.meetingChanged.emit()
+
+    @Slot(str, str)
+    def renameSpeaker(self, old, new):
+        if new.strip() and old != new.strip():
+            self.lib.rename_speaker(self._uid, old, new.strip())
+            self.meetingChanged.emit()
+
+    @Slot(float, float)
+    def hushPart(self, start, end):
+        """Erase part of a finished meeting: sound, text and tasks."""
+        uid = self._uid
+        try:
+            for path in audio.tracks(self.lib.folder(uid)):
+                audio.silence_file(path, start, end)
+        except (ValueError, OSError):
+            return self.say("not_wav")
+        self.lib.hush(uid, start, end)
+        (self.lib.folder(uid) / "peaks.json").unlink(missing_ok=True)
+        self.lib.forget_questions(uid)
+        self.changed.emit()
+        self.meetingChanged.emit()
+        self.chatChanged.emit()
+        self.say("hushed")
+
+    @Slot(str)
+    def copy(self, text):
+        QGuiApplication.clipboard().setText(text)
+        self.say("copied")
+
+    @Slot(QUrl)
+    def exportTo(self, target):
+        path, uid = Path(target.toLocalFile()), self._uid
+        meeting, segments = self.lib.get(uid), self.lib.segments(uid)
+        try:
+            kind = path.suffix.lower()
+            if kind == ".docx":
+                export.docx(path, meeting, segments, self._text)
+            elif kind == ".pdf":
+                export.pdf(path, meeting, segments, self._text)
+            elif kind == ".srt":
+                path.write_text(export.srt(segments), encoding="utf-8")
+            else:
+                path.with_suffix(".md").write_text(export.markdown(meeting, segments, self._text), encoding="utf-8")
+            self.say("exported")
+        except Exception as exc:
+            self.say(self.explain(exc))
+
+    @Slot(str)
+    def showFiles(self, uid):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.lib.folder(uid) if uid else self.lib.root)))
+
+    @Slot(QUrl)
+    def importFile(self, source):
+        path = Path(source.toLocalFile())
+        if not path.is_file():
+            return
+        suffix = path.suffix.lower()
+        if suffix in (".txt", ".md", ".srt", ".vtt"):
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+            except (UnicodeDecodeError, OSError) as exc:
+                return self.say(self.explain(exc))
+            rows = export.read_subtitles(text) if suffix in (".srt", ".vtt") else parse_transcript(text)
+            if not rows:
+                return self.say("empty_transcript")
+            uid = self.lib.new(path.stem, folder=self._folder)
+            self.lib.set_segments(uid, rows)
+            self.lib.update(uid, duration=rows[-1]["end"] if rows[-1]["start"] else 0)
+            self.changed.emit()
+            self.open(uid)
+            if self.setting("auto_notes") and self.notes_model():
+                self.writeNotes(uid)
+            return
+        uid = self.lib.new(path.stem, folder=self._folder, state="waiting")
+        self.changed.emit()
+        self.open(uid)
+
+        def bring(job):
+            try:
+                length = audio.import_audio(path, self.lib.folder(uid) / "import.wav")
+            except Exception as exc:
+                self.lib.delete(uid)
+                self.on_main(lambda: (setattr(self, "_uid", ""), self.meetingChanged.emit(), self.changed.emit()))
+                raise exc if isinstance(exc, ValueError) else ValueError("no_audio")
+            self.lib.update(uid, duration=length)
+            self._transcribe(job, uid)
+        self._queue("transcribing", uid, bring)
+
+    # Jobs ----------------------------------------------------------------------
+
+    def _queue(self, kind, uid, action):
+        job = Job(kind, uid, action)
+        if uid not in (ALL, ""):
+            self.waiting.append(uid)
+        self.jobs.put(job)
+        self._job_moved()
+        return job
+
+    def _job_moved(self):
+        self.on_main(lambda: (self.jobChanged.emit(), self.changed.emit(), self.meetingChanged.emit()))
+
+    def _work(self):
+        """One job at a time, so models never compete for memory."""
+        while True:
+            try:
+                job = self.jobs.get(timeout=20)
+            except queue.Empty:
+                self.engine.rest()
+                continue
+            if job is None:
+                return
+            if job.uid in self.waiting:
+                self.waiting.remove(job.uid)
+            self.job, self._progress, self._preview = job, 0.0, ""
+            self._job_moved()
+            try:
+                if not job.stop.is_set():
+                    job.action(job)
+            except catalog.Cancelled:
+                self._settle(job.uid)
+            except Exception as exc:
+                self._settle(job.uid)
+                code = self.explain(exc)
+                self.on_main(lambda: self.say(code))
+            self.job = None
+            self._job_moved()
+            self.on_main(self.chatChanged.emit)
+
+    def _settle(self, uid):
+        row = self.lib.get(uid) if uid not in (ALL, "") else None
+        if row and row["state"] != "ready":
+            self.lib.update(uid, state="ready" if self.lib.segments(uid) else "failed")
+
+    def _report(self, fraction):
+        self._progress = float(fraction)
+        self.on_main(self.jobChanged.emit)
+
+    @Property("QVariantMap", notify=jobChanged)
+    def work(self):
+        job = self.job
+        if not job:
+            return {"kind": "", "uid": "", "progress": 0.0, "preview": "", "label": ""}
+        return {"kind": job.kind, "uid": job.uid, "progress": self._progress, "preview": self._preview, "label": self._text.get("s_" + job.kind, "")}
+
+    @Slot()
+    def stopWork(self):
+        if self.job:
+            self.job.stop.set()
+
+    @Slot(str)
+    def transcribe(self, uid):
+        if not self.speech_model():
+            return self.say("speech_model_missing")
+        self._queue("transcribing", uid, lambda job: self._transcribe(job, uid))
+
+    def _transcribe(self, job, uid):
+        self.lib.update(uid, state="transcribing")
+        rows = speech.transcribe_meeting(self.lib.folder(uid), self.speech_model(), self.names(), self.setting("language"), self.setting("vocabulary"),
+                                         self.setting("diarize"), 0, self._report, job.stop.is_set)
+        hushed = self.lib.quiet(uid)
+        rows = [r for r in rows if not any(q["start"] <= (r["start"] + r["end"]) / 2 < q["end"] for q in hushed)]
+        self.lib.set_segments(uid, rows)
+        self.lib.update(uid, state="ready")
+        if not self.setting("keep_audio") and rows:
+            for path in audio.tracks(self.lib.folder(uid)):
+                path.unlink()
+        if not rows:
+            raise ValueError("no_speech")
+        if self.setting("auto_notes") and self.notes_model():
+            job.kind = "writing"
+            self._progress = 0.0
+            self._job_moved()
+            self._write(job, uid)
+
+    @Slot(str)
+    def writeNotes(self, uid):
+        if not self.notes_model():
+            return self.say("notes_model_missing")
+        self._queue("writing", uid, lambda job: self._write(job, uid))
+
+    def _write(self, job, uid):
+        speech.unload()
+        meeting, last = self.lib.get(uid), [0.0]
+
+        def show(text):
+            if time.monotonic() - last[0] > 0.12:
+                last[0], self._preview = time.monotonic(), text
+                self.on_main(self.jobChanged.emit)
+        template = self.setting("template")
+        data, markdown, _ = notes.write(self.engine, self.notes_model(), self.lib.segments(uid), self.setting("notes_language"),
+                                        self.setting("custom_style") if template == "custom" else template, "", meeting["jottings"], show, self._report, job.stop.is_set)
+        plain = {pair for key in ("new_meeting",) for pair in TEXT[key]}
+        if meeting["title"] in plain and data["title"]:
+            self.lib.update(uid, title=data["title"])
+        self.on_main(lambda: self._save_notes(uid, markdown))
+        if self.setting("hook_url") and self.hook_secret:
+            try:
+                share.notify(self.setting("hook_url"), self.hook_secret, uid)
+            except Exception:
+                self.on_main(lambda: self.say("webhook"))
+
+    # Ask -------------------------------------------------------------------------
+
+    @Slot(str)
+    def setScope(self, scope):
+        """'' asks the open meeting, '*' the library, 'folder:Name' one folder."""
+        self._scope = scope
+        self.chatChanged.emit()
+
+    def _scope_key(self):
+        return self._scope or self._uid
+
+    @Property("QVariantList", notify=chatChanged)
+    def chat(self):
+        scope = self._scope_key()
+        rows = [{"question": r["question"], "answer": self._cite(r["answer"]), "sources": json.loads(r["sources"]), "live": False} for r in self.lib.questions(scope)] if scope else []
+        if self._draft and self._draft["scope"] == scope:
+            rows.append({"question": self._draft["question"], "answer": self._cite(self._draft["text"]), "sources": [], "live": True})
+        return rows
+
+    @staticmethod
+    def _cite(text):
+        html = export.inline(text).replace("\n", "<br>")
+        return ask.SOURCE.sub(r'<a href="source:\1" style="color:MUTED;text-decoration:none"><b>&nbsp;[\1]</b></a>', html)
+
+    @Slot(str)
+    def ask(self, question):
+        question, scope = question.strip(), self._scope_key()
+        if not question or not scope or self._draft:
+            return
+        if not self.notes_model():
+            return self.say("notes_model_missing")
+        self._draft = {"scope": scope, "question": question, "text": ""}
+        self.chatChanged.emit()
+
+        def go(job):
+            try:
+                speech.unload()
+                last = [0.0]
+
+                def show(text):
+                    if time.monotonic() - last[0] > 0.08:
+                        last[0], self._draft["text"] = time.monotonic(), ask.SOURCE.sub("", text)
+                        self.on_main(self.chatChanged.emit)
+                folder = scope[7:] if scope.startswith("folder:") else None
+                uid = None if scope == ALL or folder else scope
+                text, sources = ask.answer(self.engine, self.notes_model(), self.lib, question, uid, folder, self.lib.questions(scope), show, job.stop.is_set)
+                self.lib.remember(scope, question, text, json.dumps(sources))
+            finally:
+                self._draft = None
+        self._queue("answering", ALL, go)
+
+    @Slot()
+    def clearChat(self):
+        if not self._draft:
+            self.lib.forget_questions(self._scope_key())
+            self.chatChanged.emit()
+
+    # Recording ---------------------------------------------------------------------
+
+    @Property("QVariantMap", notify=recordingChanged)
+    def recording(self):
+        on = self.rec is not None
+        row = self.lib.get(self.rec_uid) if on else None
+        return {"on": on, "uid": self.rec_uid, "paused": bool(on and self.rec.paused), "off": bool(on and self.rec.off_record), "live": self.live is not None,
+                "title": row["title"] if row else "", "jottings": row["jottings"] if row else ""}
+
+    @Property("QVariantList", notify=linesChanged)
+    def lines(self):
+        return self.rec_lines
+
+    @Property(float, notify=levelChanged)
+    def level(self):
+        if not self.rec or self.rec.paused or self.rec.off_record:
+            return 0.0
+        return min(1.0, (self.rec.level() * 7) ** 0.6)
+
+    @Property(str, notify=levelChanged)
+    def elapsed(self):
+        return clock(self.rec.clock()) if self.rec else "00:00"
+
+    @Slot(result="QVariantMap")
+    def devices(self):
+        try:
+            mics = audio.microphones()
+            chosen = next((m for m in mics if m["name"] == self.setting("mic")), None) or audio.default_microphone(mics)
+        except Exception:
+            mics, chosen = [], None
+        try:
+            outs = audio.speakers()
+        except Exception:
+            outs = []
+        out = next((s for s in outs if s["name"] == self.setting("speaker")), None) or (outs[0] if outs else None)
+        return {"mics": [m["name"] for m in mics], "speakers": [s["name"] for s in outs],
+                "mic": "" if self.setting("mic") == "-" else chosen["name"] if chosen else "", "speaker": "" if self.setting("speaker") == "-" else out["name"] if out else ""}
+
+    @Slot(str, str)
+    def record(self, title="", platform=""):
+        if self.rec:
+            return
+        pick = self.devices()
+        try:
+            mic = next((m["index"] for m in audio.microphones() if m["name"] == pick["mic"]), None) if pick["mic"] else None
+            out = next((s["index"] for s in audio.speakers() if s["name"] == pick["speaker"]), None) if pick["speaker"] else None
+        except Exception:
+            return self.say("device")
+        if mic is None and out is None:
+            return self.say("no_source")
+        self.rec_platform = platform or detect.current_call()
+        uid = self.lib.new(title or self._text["new_meeting"], self.rec_platform, "recording", self._folder)
+        model = speech.live_model(self.speech_model()) if self.setting("live") else None
+        live = speech.Live(model, lambda kind, row: self.on_main(lambda: self._heard(uid, kind, row)), lambda code: self.on_main(lambda: self.say(code)),
+                           self.setting("language"), self.setting("vocabulary")) if model else None
+        recorder = audio.Recorder(self.lib.folder(uid), live.feed if live else None)
+        try:
+            recorder.start(mic, out)
+        except Exception:
+            self.lib.delete(uid)
+            return self.say("device")
+        if live:
+            live.start()
+        self.rec, self.live, self.rec_uid, self.rec_lines, self.call_gone = recorder, live, uid, [], 0.0
+        self._set_prompt({})
+        self.ticker.start()
+        self.recordingChanged.emit()
+        self.linesChanged.emit()
+        self.changed.emit()
+
+    def _heard(self, uid, kind, row):
+        if uid != self.rec_uid or not self.rec:
+            return
+        if any(a < row["end"] and b > row["start"] for a, b in self.rec.quiet):
+            return
+        names = self.names()
+        self.rec_lines = sorted([*self.rec_lines, row | {"clock": clock(row["start"]), "speaker": names["me"] if kind == audio.MIC else names["them"], "voice": 0 if kind == audio.MIC else 1}],
+                                key=lambda r: r["start"])
+        self.linesChanged.emit()
+
+    @Slot()
+    def togglePause(self):
+        if self.rec:
+            self.rec.pause(not self.rec.paused)
+            self.recordingChanged.emit()
+
+    @Slot()
+    def toggleOffRecord(self):
+        if self.rec:
+            self.rec.go_off_record(not self.rec.off_record)
+            self.recordingChanged.emit()
+
+    @Slot()
+    def hushBack(self):
+        if self.rec:
+            start, end = self.rec.hush_back(30)
+            self.rec_lines = [r for r in self.rec_lines if r["end"] <= start or r["start"] >= end]
+            self.linesChanged.emit()
+            self.say("hushed_30")
+
+    @Slot(bool)
+    def finish(self, process=True):
+        if not self.rec:
+            return
+        rec, live, uid, lines = self.rec, self.live, self.rec_uid, self.rec_lines
+        length = rec.stop()
+        self.rec = self.live = None
+        self.rec_uid, self.rec_lines = "", []
+        self.ticker.stop()
+        if live:
+            live.finish()
+        with self.lib.lock, self.lib.db:
+            self.lib.db.executemany("INSERT INTO quiet VALUES (?,?,?)", [(uid, a, b) for a, b in rec.quiet])
+        self.lib.set_segments(uid, [{k: r[k] for k in ("start", "end", "speaker", "text")} for r in lines])
+        ready = process and bool(self.speech_model())
+        self.lib.update(uid, duration=length, state="waiting" if self.speech_model() else "ready")
+        self._set_prompt({})
+        self.unpair()
+        self.recordingChanged.emit()
+        self.linesChanged.emit()
+        self.levelChanged.emit()
+        self.changed.emit()
+        if process:
+            self.open(uid)
+        if ready:
+            self.transcribe(uid)
+        elif process:
+            self.say("speech_model_missing")
+
+    def _resume(self):
+        """Pick up meetings that were cut off by a crash or a closed window."""
+        for row in self.lib.list():
+            if row["state"] in ("recording", "waiting", "transcribing"):
+                length = audio.duration(self.lib.folder(row["id"]))
+                self.lib.update(row["id"], duration=length, state="ready")
+                if length and self.speech_model():
+                    self.lib.update(row["id"], state="waiting")
+                    self.transcribe(row["id"])
+        self.changed.emit()
+
+    # Calls and calendar ----------------------------------------------------------------
+
+    def _watch(self):
+        """Offer to record when a call starts and to finish when it ends."""
+        if not self.setting("detect") or sys.platform != "win32":
+            return
+        if self.rec:
+            # Our own recording also uses the microphone, so only other apps count.
+            call = detect.current_call()
+            if call and not self.rec_platform:
+                self.rec_platform = call
+                self.lib.update(self.rec_uid, platform=call)
+            if call or not self.rec_platform or not self.setting("auto_stop"):
+                self.call_gone = 0.0
+                if self._prompt.get("kind") == "ended":
+                    self._set_prompt({})
+            elif self.call_gone >= 0:
+                self.call_gone = self.call_gone or time.monotonic()
+                away = time.monotonic() - self.call_gone
+                if away > 75:
+                    self.finish()
+                elif away > 12 and not self._prompt:
+                    self._set_prompt({"kind": "ended", "text": self._text["call_ended"]})
+            return
+        call = detect.current_call()
+        if call and call != self.seen_call:
+            self._set_prompt({"kind": "started", "text": self._text["call_started"].format(call), "platform": call})
+        elif not call and self._prompt:
+            self._set_prompt({})
+        self.seen_call = call
+
+    def _set_prompt(self, value):
+        if value != self._prompt:
+            self._prompt = value
+            self.promptChanged.emit()
+
+    @Property("QVariantMap", notify=promptChanged)
+    def prompt(self):
+        return {"kind": "", "text": "", "platform": ""} | self._prompt
+
+    @Slot()
+    def dismissPrompt(self):
+        if self._prompt.get("kind") == "ended":
+            self.call_gone = -1.0
+        self._set_prompt({})
+
+    @Property("QVariantList", notify=upcomingChanged)
+    def upcoming(self):
+        rows = []
+        for event in self._upcoming[:4]:
+            moment = datetime.fromisoformat(event["start"]).astimezone()
+            rows.append(event | {"day": self._day(moment) if moment.date() <= datetime.now().astimezone().date() else moment.strftime("%d/%m"), "time": moment.strftime("%H:%M")})
+        return rows
+
+    @Slot()
+    def refreshCalendar(self):
+        address = self.setting("calendar")
+        if not address:
+            self._upcoming = []
+            return self.upcomingChanged.emit()
+        self._read_calendar(lambda: meetings.fetch(address))
+
+    @Slot(QUrl)
+    def openCalendar(self, source):
+        self._read_calendar(lambda: Path(source.toLocalFile()).read_bytes())
+
+    def _read_calendar(self, load):
+        def go():
+            try:
+                rows = meetings.events(load())
+                self.on_main(lambda: (setattr(self, "_upcoming", rows), self.upcomingChanged.emit()))
+            except Exception:
+                self.on_main(lambda: self.say("calendar"))
+        threading.Thread(target=go, daemon=True).start()
+
+    @Slot(str, str)
+    def join(self, link, title=""):
+        try:
+            platform = meetings.platform_of(link)
+        except ValueError as exc:
+            return self.say(str(exc))
+        QDesktopServices.openUrl(QUrl(link))
+        self.record(title, platform)
+
+    # People from the browser extension -----------------------------------------------------
+
+    @Property("QVariantMap", notify=pairingChanged)
+    def pairing(self):
+        return {"code": "", "uid": "", "seen": 0} | self._pairing
+
+    @Slot(str, str)
+    def pair(self, uid, link):
+        try:
+            room = meeting_room(link)
+        except ValueError as exc:
+            return self.say(str(exc) if str(exc) in ("bad_link", "bad_room") else "bad_link")
+        self.unpair()
+
+        def receive(names):
+            self.lib.add_people(uid, names)
+            self.on_main(lambda: (self._pairing.update(seen=len(names)), self.pairingChanged.emit(), self.meetingChanged.emit()))
+        self.bridge = RosterBridge(room, receive)
+        self._pairing = {"code": self.bridge.code, "uid": uid, "seen": 0}
+        self.pairingChanged.emit()
+
+    @Slot()
+    def unpair(self):
+        if self.bridge:
+            self.bridge.close()
+            self.bridge = None
+        self._pairing = {}
+        self.pairingChanged.emit()
+
+    @Slot()
+    def showExtension(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.extension_dir())))
+
+    # Models ---------------------------------------------------------------------------------
+
+    @Property("QVariantList", notify=modelsChanged)
+    def models(self):
+        rows, notes_id, speech_id = [], self.notes_model(), self.speech_model()
+        for model in catalog.MODELS.values():
+            state = self.downloads.get(model.id)
+            rows.append({"id": model.id, "kind": model.kind, "name": model.name, "license": model.license, "size": f"{model.size / 1e9:.1f} GB" if model.size > 9e8 else f"{model.size / 1e6:.0f} MB",
+                         "installed": catalog.installed(model.id), "busy": state is not None, "progress": state["done"] if state else 0.0,
+                         "used": model.id in (notes_id, speech_id), "fit": self._text[hardware.verdict(model.id, self._memory())]})
+        return rows
+
+    def _memory(self):
+        if not hasattr(self, "_gb"):
+            self._gb, self._gpu = hardware.memory_gb(), hardware.nvidia_gb()
+        return self._gb
+
+    @Property("QVariantMap", notify=modelsChanged)
+    def setup(self):
+        memory = self._memory()
+        wanted = [catalog.ENGINE.id, *reversed(hardware.recommend(memory, self._gpu)), "voices"]
+        if self.speech_model():
+            wanted.remove(hardware.recommend(memory, self._gpu)[1])
+        if self.notes_model():
+            wanted.remove(hardware.recommend(memory, self._gpu)[0])
+        missing = [i for i in wanted if not catalog.installed(i)]
+        total = sum(catalog.MODELS[i].size for i in missing)
+        done = sum(self.downloads[i]["done"] * catalog.MODELS[i].size for i in missing if i in self.downloads)
+        return {"ready": bool(self.speech_model() and self.notes_model()), "missing": missing, "busy": any(i in self.downloads for i in missing),
+                "size": f"{total / 1e9:.1f} GB", "progress": done / total if total else 1.0, "memory": round(memory),
+                "parts": [{"name": catalog.MODELS[i].name, "job": self._text["job_" + catalog.MODELS[i].kind]} for i in missing]}
+
+    @Slot()
+    def getRecommended(self):
+        for model in self.setup["missing"]:
+            self.download(model)
+
+    @Slot(str)
+    def download(self, model_id):
+        if model_id not in catalog.MODELS or model_id in self.downloads or catalog.installed(model_id):
+            return
+        if shutil.disk_usage(self.lib.root).free < catalog.MODELS[model_id].size * 1.1:
+            return self.say("disk")
+        state = self.downloads[model_id] = {"done": 0.0, "stop": threading.Event()}
+        last = [0.0]
+
+        def report(done, total):
+            state["done"] = done / total if total else 0
+            if time.monotonic() - last[0] > 0.25:
+                last[0] = time.monotonic()
+                self.on_main(self.modelsChanged.emit)
+
+        def go():
+            code = ""
+            try:
+                catalog.install(model_id, report, state["stop"].is_set)
+            except catalog.Cancelled:
+                pass
+            except Exception as exc:
+                code = self.explain(exc)
+
+            def end():
+                self.downloads.pop(model_id, None)
+                self.modelsChanged.emit()
+                if code:
+                    self.say(code)
+            self.on_main(end)
+        threading.Thread(target=go, daemon=True).start()
+        self.modelsChanged.emit()
+
+    @Slot(str)
+    def cancelDownload(self, model_id):
+        for key, state in self.downloads.items():
+            if model_id in ("", key):
+                state["stop"].set()
+
+    @Slot(str)
+    def useModel(self, model_id):
+        self.set("notes_model" if catalog.MODELS[model_id].kind == "notes" else "speech_model", model_id)
+
+    @Slot(str)
+    def removeModel(self, model_id):
+        if self.job or self.rec:
+            return
+        self.engine.stop()
+        speech.unload()
+        catalog.remove(model_id)
+        self.modelsChanged.emit()
+
+    # Privacy and integrations ------------------------------------------------------------------
+
+    @Slot(result="QVariantList")
+    def ledger(self):
+        rows = []
+        for entry in net.history():
+            moment = datetime.fromtimestamp(entry["at"]).astimezone()
+            rows.append({"when": f"{self._day(moment)} {moment:%H:%M}", "host": entry["host"], "why": self._text.get(entry["purpose"], entry["purpose"])})
+        return rows
+
+    @Slot()
+    def copyMcp(self):
+        database = str(self.lib.path)
+        if getattr(sys, "frozen", False):
+            config = {"command": sys.executable, "args": ["--share", "--db", database, "mcp"]}
+        else:
+            config = {"command": sys.executable, "args": ["-m", "hush.share", "--db", database, "mcp"], "cwd": str(Path(__file__).resolve().parent.parent)}
+        self.copy(json.dumps({"mcpServers": {"hush": config}}, indent=2))
+
+    # Dictation -----------------------------------------------------------------------------------
+
+    def _listen_hotkey(self, on):
+        if self.hotkey:
+            self.hotkey.stop()
+            self.hotkey.join(2)
+            self.hotkey = None
+        if on and dictate.supported():
+            self.hotkey = dictate.Hotkey(lambda: self.on_main(self.toggleDictation))
+            self.hotkey.start()
+            self.hotkey.ready.wait(2)
+            if not self.hotkey.ok:
+                self.hotkey = None
+                self.store.setValue("dictation", False)
+                self.say("hotkey")
+            self.settingsChanged.emit()
+
+    @Property(str, notify=dictationChanged)
+    def dictation(self):
+        return self._dictation
+
+    @Slot()
+    def toggleDictation(self):
+        import numpy as np
+        import sounddevice as sd
+        if self._dictation == "typing":
+            return
+        if self._dictation == "dictating":
+            self._mic.close()
+            blocks, self._dictation = self._spoken, "typing"
+            self.dictationChanged.emit()
+
+            def go():
+                code = ""
+                try:
+                    samples = np.concatenate(blocks).astype(np.float32).reshape(-1) / 32768 if blocks else np.zeros(0, np.float32)
+                    rows, _ = speech.transcribe(samples, speech.live_model(self.speech_model()), self.setting("language"), self.setting("vocabulary"))
+                    text = " ".join(r["text"] for r in rows)
+                    if text:
+                        dictate.type_text(text + " ")
+                except Exception as exc:
+                    code = self.explain(exc)
+                self.on_main(lambda: (setattr(self, "_dictation", ""), self.dictationChanged.emit(), code and self.say(code)))
+            threading.Thread(target=go, daemon=True).start()
+            return
+        if not self.speech_model():
+            return self.say("speech_model_missing")
+        self._spoken = []
+        try:
+            self._mic = sd.InputStream(samplerate=audio.RATE, channels=1, dtype="int16", callback=lambda data, *_: self._spoken.append(data.copy()))
+            self._mic.start()
+        except Exception:
+            return self.say("device")
+        self._dictation = "dictating"
+        self.dictationChanged.emit()
+
+    # Leaving --------------------------------------------------------------------------------------
+
+    @Slot()
+    def shutdown(self):
+        if self.closing:
+            return
+        self.closing = True
+        self.watch.stop()
+        if self.rec:
+            self.finish(False)
+        for state in self.downloads.values():
+            state["stop"].set()
+        if self.job:
+            self.job.stop.set()
+        self.jobs.put(None)
+        self.unpair()
+        self._listen_hotkey(False)
+        self.engine.stop()
+        self.worker.join(4)
+        self.lib.close()

@@ -1,0 +1,36 @@
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  package:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python scripts/check.py
+      - run: python -m PyInstaller --noconfirm Hush.spec
+      - if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/Hush.app Hush-macOS-arm64.zip
+      - if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/Hush -DestinationPath Hush-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hush-${{ runner.os }}
+          path: Hush-*.zip
+      - if: startsWith(github.ref, 'refs/tags/')
+        run: gh release create "${{ github.ref_name }}" --draft --title "Hush ${{ github.ref_name }}" || true; gh release upload "${{ github.ref_name }}" Hush-*.zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}

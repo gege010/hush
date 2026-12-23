@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<meta charset="utf-8">
+<title>Hush</title>
+<style>
+:root { --paper: #fbfcfb; --ink: #1b2420; --soft: #5b6a63; --line: #d5ddd9; --lamp: #0b6b4b; --on-lamp: #fff; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --paper: #202b26; --ink: #ecf2ef; --soft: #a3b2ab; --line: #3a4841; --lamp: #6fd0a8; --on-lamp: #10251c; } }
+body { width: 288px; margin: 20px; background: var(--paper); color: var(--ink); font: 14px/1.5 system-ui; }
+h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+p { margin: 0 0 16px; color: var(--soft); }
+label { display: block; font-weight: 600; }
+input { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 9px 11px; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 9px; }
+.row { display: flex; gap: 8px; margin: 14px 0; }
+button { font: inherit; font-weight: 600; padding: 8px 16px; border: 0; border-radius: 99px; cursor: pointer; background: transparent; color: var(--lamp); }
+#start { background: var(--lamp); color: var(--on-lamp); }
+:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+output { color: var(--soft); }
+</style>
+<h1 data-t="title"></h1>
+<p data-t="body"></p>
+<label><span data-t="code"></span><input id="code" type="password" autocomplete="off"></label>
+<div class="row"><button id="start" data-t="start"></button><button id="stop" data-t="stop"></button></div>
+<output id="status" role="status"></output>
+<script src="words.js"></script>
+<script src="popup.js"></script>
+</html>

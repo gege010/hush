@@ -1,0 +1,64 @@
+import QtQuick
+import QtQuick.Templates as T
+
+Item {
+    id: rec
+    readonly property var r: hush.recording
+    property string shownFor: ""
+    onRChanged: if (r.on && shownFor !== r.uid) { shownFor = r.uid; title.text = r.title; jot.text = r.jottings }
+    Component.onCompleted: rChanged()
+    TextInput {
+        id: title
+        x: 48; y: 34; width: parent.width - 260; clip: true
+        color: Theme.ink; selectionColor: Theme.glow; selectedTextColor: Theme.ink; selectByMouse: true
+        font { family: Theme.family; pixelSize: 28; weight: Font.Medium; letterSpacing: -0.5 }
+        Accessible.name: hush.t.new_meeting
+        onEditingFinished: hush.setTitle(rec.r.uid, text)
+    }
+    Row {
+        anchors { right: parent.right; rightMargin: 48; verticalCenter: title.verticalCenter }
+        spacing: 10
+        Rectangle { width: 9; height: 9; radius: 5; anchors.verticalCenter: parent.verticalCenter; color: rec.r.paused || rec.r.off ? Theme.soft : Theme.live }
+        Label { text: hush.elapsed; font.pixelSize: 20; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+    }
+    Item {
+        id: columns
+        anchors { fill: parent; topMargin: 92; bottomMargin: 188; leftMargin: 48; rightMargin: 48 }
+        Column {
+            width: parent.width * 0.44; height: parent.height; spacing: 12
+            Label { text: hush.t.my_notes; font.weight: Font.DemiBold; color: Theme.soft }
+            Area { id: jot; width: parent.width; height: parent.height - 32; size: 17; hint: hush.t.jot; edit.onTextChanged: saver.restart() }
+            Timer { id: saver; interval: 400; onTriggered: if (rec.r.on) hush.setJottings(rec.r.uid, jot.text) }
+        }
+        Column {
+            x: parent.width * 0.5; width: parent.width * 0.5; height: parent.height; spacing: 12
+            Label { text: hush.t.live_transcript; font.weight: Font.DemiBold; color: Theme.soft }
+            Label { visible: !hush.lines.length; width: parent.width; wrapMode: Text.Wrap; color: Theme.soft; font.pixelSize: Theme.reading; lineHeight: 1.35; text: rec.r.live ? hush.t.live_wait : hush.t.live_off }
+            ListView {
+                id: lines
+                width: parent.width; height: parent.height - 32
+                model: hush.lines; clip: true; spacing: 12
+                boundsBehavior: Flickable.StopAtBounds
+                property bool stick: true
+                onMovementEnded: stick = atYEnd
+                onCountChanged: if (stick) Qt.callLater(positionViewAtEnd)
+                T.ScrollBar.vertical: Bar {}
+                delegate: Column {
+                    width: ListView.view.width - 14; spacing: 2
+                    Row { spacing: 8; Label { text: modelData.speaker; color: Theme.voice(modelData.voice); font.weight: Font.DemiBold; font.pixelSize: 13 } Label { text: modelData.clock; color: Theme.soft; font.pixelSize: 13 } }
+                    Label { width: parent.width; text: modelData.text; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.35 }
+                }
+            }
+        }
+    }
+    QuietLine { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 80 } height: 96; weight: 3; running: rec.r.on && !rec.r.paused; level: hush.level; off: rec.r.off }
+    Label { visible: rec.r.off || rec.r.paused; anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 150 } text: rec.r.off ? hush.t.off_record_on : hush.t.paused; color: Theme.soft; font.weight: Font.DemiBold }
+    Row {
+        anchors { left: parent.left; leftMargin: 40; bottom: parent.bottom; bottomMargin: 26 }
+        spacing: 4
+        Btn { text: rec.r.off ? hush.t.back_on : hush.t.off_record; icon_: "quiet"; kind: rec.r.off ? "filled" : "soft"; onClicked: hush.toggleOffRecord() }
+        Btn { text: hush.t.hush_30; icon_: "hush"; onClicked: hush.hushBack() }
+        Btn { text: rec.r.paused ? hush.t.resume : hush.t.pause; icon_: rec.r.paused ? "play" : "pause"; onClicked: hush.togglePause() }
+    }
+    Btn { anchors { right: parent.right; rightMargin: 48; bottom: parent.bottom; bottomMargin: 20 } big: true; kind: "filled"; text: hush.t.finish; onClicked: { hush.setJottings(rec.r.uid, jot.text); hush.setTitle(rec.r.uid, title.text); hush.finish(true) } }
+}

@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Hush participants",
+  "version": "2.0.0",
+  "description": "Sends the participant names visible in Google Meet or Zoom on the web to Hush on this computer.",
+  "icons": {"128": "icon.png"},
+  "permissions": ["activeTab", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "action": {"default_popup": "popup.html", "default_icon": "icon.png"},
+  "background": {"service_worker": "worker.js"}
+}
