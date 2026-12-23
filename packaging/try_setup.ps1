@@ -11,7 +11,8 @@ function Shot($name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
     [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); New-Item -Force -ItemType Directory $Shots | Out-Null; $i.Save("$Shots\$name.png")
 }
-function Install($more) { $t = Get-Date; $p = Start-Process $Setup (@("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$env:TEMP\setup.log") + $more) -Wait -PassThru; Must ($p.ExitCode -eq 0) ("setup finished in {0:n0} s" -f ((Get-Date) - $t).TotalSeconds) }
+# Start-Process -Wait would also wait for the Hush that an update opens again.
+function Install($more) { $t = Get-Date; $p = Start-Process $Setup (@("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$env:TEMP\setup.log") + $more) -PassThru; $null = $p.Handle; Must ($p.WaitForExit(240000)) "setup ended"; Must ($p.ExitCode -eq 0) ("setup finished in {0:n0} s" -f ((Get-Date) - $t).TotalSeconds) }
 
 $w = Start-Process $Setup -PassThru; Start-Sleep 5; Shot "wizard"; Get-Process Hush-Setup* | Stop-Process -Force; Start-Sleep 1
 Install "/TASKS=desktop,startup"
@@ -30,7 +31,7 @@ Must (-not $p.HasExited) "closing the window keeps Hush in the tray"
 Install "/REOPEN=1"
 Must ($p.HasExited) "update closed the old copy"
 Start-Sleep 5; Must ((Running).Count -eq 1) "update opened Hush again"
-$u = Start-Process "$app\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru; Start-Sleep 5
+$u = Start-Process "$app\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES" -PassThru; Must ($u.WaitForExit(120000)) "uninstaller ended"; Start-Sleep 5
 Must ((Running).Count -eq 0) "uninstall closed Hush"
 Must (-not (Test-Path $exe)) "program removed"
 Must (-not (Get-ItemProperty $run).Hush) "no longer starts with Windows"
