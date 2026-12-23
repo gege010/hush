@@ -272,7 +272,7 @@ Item {
     Dialogue {
         id: folder
         title: hush.t.move_to; onConfirmed: hush.move(v.m.id, folderName.text)
-        onOpened: { folderName.text = v.m.folder; folderName.forceActiveFocus() }
+        onOpened: { folderName.text = v.m.folder || ""; folderName.forceActiveFocus() }
         Field { id: folderName; width: parent.width; placeholderText: hush.t.folder_name; onAccepted: { folder.confirmed(); folder.close() } }
         Flow { width: parent.width; spacing: 6; Repeater { model: hush.folders; Btn { text: modelData; kind: "soft"; onClicked: folderName.text = modelData } } Btn { text: hush.t.no_folder; onClicked: folderName.text = "" } }
     }

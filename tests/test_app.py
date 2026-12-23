@@ -154,6 +154,8 @@ class AppTests(unittest.TestCase):
             self.hush.set(key, value)
 
     def test_every_dialog_has_a_panel_around_its_words(self):
+        self.hush.set("calm", True)          # no animation, so each dialog is fully open at once
+        self.addCleanup(self.hush.set, "calm", False)
         seen = 0
         for item in self.window.findChildren(QObject):
             if item.metaObject().className().startswith("Dialogue"):
@@ -166,6 +168,7 @@ class AppTests(unittest.TestCase):
                 seen += 1
         self.app.processEvents()
         self.assertGreaterEqual(seen, 9)
+        self.assertEqual([p for p in problems if "undefined" in p], [])
 
     def test_failure_is_explained(self):
         uid = self.hush.lib.new("Kosong")
