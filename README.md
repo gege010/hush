@@ -35,7 +35,7 @@ Everything is one shortcut away: `Ctrl+K` opens the command bar to find a meetin
 
 ## Install
 
-**Windows:** download `Hush-Setup.exe` from the [latest release](https://github.com/gege010/hush/releases/latest) and open it. It needs no administrator, adds Hush to the Start menu, and keeps itself up to date after that. The app is not signed yet, so Windows may show a blue notice: choose **More info**, then **Run anyway**.
+**Windows:** download `Hush-Setup.exe` (72 MB) from the [latest release](https://github.com/gege010/hush/releases/latest) and open it. It needs no administrator, adds Hush to the Start menu, and keeps itself up to date after that. The app is not signed yet, so Windows may show a blue notice: choose **More info**, then **Run anyway**.
 
 **macOS (Apple silicon):** open `Hush-macOS-arm64.dmg` from the same page and drag Hush to Applications. The first time, right-click Hush and choose **Open**.
 
