@@ -37,7 +37,18 @@ Item {
                         Pick { value: v.s.template; options: hush.templates; onPicked: id => hush.set("template", id) }
                     }
                 }
-                SetRow { text: hush.t.version.replace("{0}", appVersion); Btn { text: hush.t.check_update; kind: "soft"; onClicked: hush.checkUpdate() } }
+                SetRow { text: hush.t.background; note: hush.t.background_hint; Toggle { checked: v.s.background; onToggled: hush.set("background", checked); Accessible.name: hush.t.background } }
+                SetRow { visible: v.s.can_autostart; text: hush.t.autostart; Toggle { checked: v.s.autostart; onToggled: hush.setAutostart(checked); Accessible.name: hush.t.autostart } }
+                SetRow { text: hush.t.updates; Toggle { checked: v.s.updates; onToggled: hush.set("updates", checked); Accessible.name: hush.t.updates } }
+                SetRow {
+                    text: hush.t.version.replace("{0}", appVersion)
+                    Row { spacing: 4
+                        Btn { text: hush.t.licences; onClicked: hush.showLicences(); anchors.verticalCenter: parent.verticalCenter }
+                        Btn { visible: hush.update.state === ""; text: hush.t.check_update; kind: "soft"; onClicked: hush.checkUpdate(); anchors.verticalCenter: parent.verticalCenter }
+                        Btn { visible: hush.update.state !== ""; enabled: hush.update.state === "found"; text: hush.update.state === "loading" ? hush.t.update_loading.replace("{0}", Math.round(hush.update.progress * 100)) : hush.t.update_now + " " + hush.update.version; kind: "filled"; onClicked: hush.installUpdate(); anchors.verticalCenter: parent.verticalCenter }
+                    }
+                }
+                SetRow { text: hush.t.log; note: hush.t.log_hint; Btn { text: hush.t.show; kind: "soft"; onClicked: hush.showLog() } }
             }
             Column {
                 visible: v.tab === 2; width: parent.width

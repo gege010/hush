@@ -22,15 +22,43 @@ jobs:
       - run: python scripts/check.py
       - run: python -m PyInstaller --noconfirm Hush.spec
       - if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/Hush.app Hush-macOS-arm64.zip
+        run: |
+          mkdir image && cp -R dist/Hush.app image/ && ln -s /Applications image/Applications
+          hdiutil create -volname Hush -srcfolder image -ov -format UDZO dist/Hush-macOS-arm64.dmg
       - if: runner.os == 'Windows'
-        run: Compress-Archive -Path dist/Hush -DestinationPath Hush-Windows-x64.zip
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          $version = python -c "import hush; print(hush.__version__)"
+          & $iscc /Q "/DVersion=$version" packaging\Hush.iss
+          "{0:n0} MB" -f ((Get-Item dist\Hush-Setup.exe).Length / 1MB)
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 8
+        run: packaging\try_setup.ps1 -Setup "$pwd\dist\Hush-Setup.exe" -Shots "$pwd\shots"
+      - if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: Hush-${{ runner.os }}
-          path: Hush-*.zip
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create "${{ github.ref_name }}" --draft --title "Hush ${{ github.ref_name }}" || true; gh release upload "${{ github.ref_name }}" Hush-*.zip
-        shell: bash
+          path: |
+            dist/Hush-Setup.exe
+            dist/Hush-macOS-arm64.dmg
+  draft:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Hush-*
+          merge-multiple: true
+      - run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "Hush ${TAG#v}" --generate-notes Hush-Setup.exe Hush-macOS-arm64.dmg
         env:
+          TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}

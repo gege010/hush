@@ -13,7 +13,7 @@ import time
 from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Property, Signal, Slot, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from . import __version__, ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech
+from . import __version__, ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech, system
 from .engine import Engine
 from .library import Library, clock, parse_transcript, seconds
 from .roster import RosterBridge, meeting_room
@@ -22,7 +22,8 @@ from .strings import TEXT, table
 DEFAULTS = {"ui_language": "", "appearance": "system", "name": "", "auto_notes": True, "speech_model": "", "notes_model": "", "language": "",
             "notes_language": "auto", "template": "general", "custom_style": "", "vocabulary": "", "diarize": True, "live": True, "detect": True,
             "auto_stop": True, "keep_audio": True, "dictation": False, "calendar": "", "hook_url": "", "mic": "", "speaker": "", "setup_seen": False,
-            "room": "library", "hue": "", "line": "silk", "reader": "sans", "size": "m", "slim": False, "calm": False, "shelf": True, "custom_templates": "[]", "mcp_changes": False}
+            "room": "library", "hue": "", "line": "silk", "reader": "sans", "size": "m", "slim": False, "calm": False, "shelf": True, "custom_templates": "[]", "mcp_changes": False,
+            "background": True, "updates": True, "told_tray": False, "window": ""}
 ALL = "*"
 
 
@@ -51,6 +52,8 @@ class Backend(QObject):
     promptChanged = Signal()
     dictationChanged = Signal()
     pairingChanged = Signal()
+    updateChanged = Signal()
+    shown = Signal()                # bring the window forward
     toast = Signal(str, arguments=["message"])
     opened = Signal(str, arguments=["uid"])
     seek = Signal(float, arguments=["seconds"])
@@ -67,6 +70,8 @@ class Backend(QObject):
         self._query, self._folder = "", ""
         self._uid = ""
         self._languages = None
+        self._update = {"state": "", "version": "", "progress": 0.0}
+        self.resident, self.outer = start_background, None
         self._prints = {}
         self._scope = ALL
         self._draft = None                 # question being answered: scope, question, text
@@ -102,6 +107,11 @@ class Backend(QObject):
             self.watch.start()
             QTimer.singleShot(300, self._resume)
             QTimer.singleShot(600, self.refreshCalendar)
+            self.daily = QTimer(self)
+            self.daily.setInterval(3600 * 1000)
+            self.daily.timeout.connect(self._daily)
+            self.daily.start()
+            QTimer.singleShot(8000, self._daily)
             if self.setting("dictation"):
                 self._listen_hotkey(True)
 
@@ -160,7 +170,8 @@ class Backend(QObject):
     @Property("QVariantMap", notify=settingsChanged)
     def settings(self):
         return {key: self.setting(key) for key in DEFAULTS} | {"ui": self.language, "hotkey": self.hotkey.name if self.hotkey else dictate.HOTKEYS[0][0], "can_dictate": dictate.supported(),
-                                                              "can_detect": sys.platform == "win32"}
+                                                              "can_detect": sys.platform == "win32",
+                                                              "resident": self.resident, "can_autostart": system.can_autostart(), "autostart": system.can_autostart() and system.autostart()}
 
     @Slot(str, "QVariant")
     def set(self, key, value):
@@ -178,6 +189,23 @@ class Backend(QObject):
             self.refreshCalendar()
         self.settingsChanged.emit()
         self.modelsChanged.emit()
+
+    def kept_place(self):
+        try:
+            return json.loads(self.setting("window") or "{}")
+        except ValueError:
+            return {}
+
+    @Slot(str, bool)
+    def keepPlace(self, place, measured):
+        """Where the window was. app.py adds the outer size on Windows."""
+        outer = self.outer() if measured and self.outer else self.kept_place().get("outer", [])
+        self.set("window", json.dumps(json.loads(place) | {"outer": outer}))
+
+    @Slot(bool)
+    def setAutostart(self, on):
+        system.autostart(on)
+        self.settingsChanged.emit()
 
     @Slot(str)
     def setHookSecret(self, value):
@@ -965,6 +993,7 @@ class Backend(QObject):
             state = self.downloads.get(model.id)
             rows.append({"id": model.id, "kind": model.kind, "name": model.name, "license": model.license, "size": f"{model.size / 1e9:.1f} GB" if model.size > 9e8 else f"{model.size / 1e6:.0f} MB",
                          "installed": catalog.installed(model.id), "busy": state is not None, "progress": state["done"] if state else 0.0,
+                         "note": self._text["parakeet_note"] if model.id == speech.PARAKEET else "",
                          "used": model.id in (notes_id, speech_id), "fit": self._text[hardware.verdict(model.id, self._memory())]})
         return rows
 
@@ -1066,22 +1095,81 @@ class Backend(QObject):
             config["args"].append("--allow-changes")
         self.copy(json.dumps({"mcpServers": {"hush": config}}, indent=2))
 
+    def _daily(self):
+        """Look for a new version once a day, if the user wants that. The ledger shows it."""
+        if self.setting("updates") and time.time() - float(self.store.value("update_checked", 0) or 0) > 86400:
+            self.checkUpdate(True)
+
+    @Property("QVariantMap", notify=updateChanged)
+    def update(self):
+        return self._update | {"can": system.installed()}
+
+    def _set_update(self, **values):
+        self._update = self._update | values
+        self.updateChanged.emit()
+
     @Slot()
-    def checkUpdate(self):
-        """Only when asked: one request to GitHub, written to the ledger like any other."""
+    @Slot(bool)
+    def checkUpdate(self, quiet=False):
         def go():
-            from urllib.error import HTTPError
             try:
-                with net.open_url("https://api.github.com/repos/gege010/hush/releases/latest", "update") as response:
-                    latest = json.loads(response.read(200_000)).get("tag_name", "").lstrip("v")
-            except HTTPError as exc:
-                latest = "" if exc.code == 404 else None
+                found = system.newest()
             except Exception:
-                latest = None
-            number = lambda v: tuple(int(n) for n in re.findall(r"\d+", v)[:3])
-            newer = bool(latest) and number(latest) > number(__version__)
-            self.on_main(lambda: self.say("network_down") if latest is None else self.say("update_new", latest) if newer else self.say("update_none", __version__))
+                return None if quiet else self.on_main(lambda: self.say("network_down"))
+            self.on_main(lambda: done(found))
+
+        def done(found):
+            self.store.setValue("update_checked", time.time())
+            if self._update["state"] != "loading":
+                self._found = found
+                self._set_update(state="found" if found else "", version=found.get("version", ""))
+            if not quiet:
+                self.say("update_new", found["version"]) if found else self.say("update_none", __version__)
         threading.Thread(target=go, daemon=True).start()
+
+    @Slot()
+    def installUpdate(self):
+        """Download, verify and hand over to the installer. Without an installer, open the download page."""
+        if self._update["state"] != "found":
+            return
+        if not system.installed() or not self._found["url"] or not self._found["sha256"]:
+            return QDesktopServices.openUrl(QUrl(system.PAGE)) and None
+        if self.rec or self.job:
+            return self.say("update_busy")
+        self._set_update(state="loading", progress=0.0)
+        last = [0.0]
+
+        def report(done):
+            if time.monotonic() - last[0] > 0.25:
+                last[0] = time.monotonic()
+                self.on_main(lambda: self._set_update(progress=done))
+
+        def go():
+            try:
+                path = system.fetch(self._found, report, lambda: self.closing)
+            except Exception as exc:
+                code = self.explain(exc)
+                return self.on_main(lambda: (self._set_update(state="found"), self.say(code)))
+            self.on_main(lambda: finish(path))
+
+        def finish(path):
+            if self.rec or self.job:
+                self._set_update(state="found")
+                return self.say("update_busy")
+            system.run_setup(path)
+            QGuiApplication.exit(0)
+        threading.Thread(target=go, daemon=True).start()
+
+    @Slot()
+    def showLog(self):
+        path = system.log_path()
+        if not path.exists():
+            return self.say("log_empty")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    @Slot()
+    def showLicences(self):
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.assets("licences.txt") if paths.assets("licences.txt").exists() else paths.assets("..", "LICENSE"))))
 
     # Dictation -----------------------------------------------------------------------------------
 

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Window
+import Qt.labs.platform as Native
 
 Window {
     id: win
@@ -13,7 +14,7 @@ Window {
     readonly property bool off: !!hush.recording.off
     width: 1220; height: 800
     minimumWidth: 980; minimumHeight: 640
-    visible: true
+    visible: false
     title: "Hush"
     color: Theme.room
     // Hush draws its own frame on Windows and macOS. The window stays native, so shadow, snapping and resizing work as usual.
@@ -27,8 +28,33 @@ Window {
     function full() { visibility === Window.Maximized ? showNormal() : showMaximized() }
     onPageChanged: if (!Theme.still) arrive.restart()
     onActiveChanged: if (active) hush.refresh()
-    Component.onCompleted: if (!hush.setup.ready && !hush.settings.setup_seen) page = "setup"
-    onClosing: e => { if (hush.recording.on && !leaving) { e.accepted = false; close_.open() } else hush.shutdown() }
+    Component.onCompleted: { restorePlace(); if (!hush.setup.ready && !hush.settings.setup_seen) page = "setup" }
+    onClosing: e => {
+        keepPlace()
+        if (hush.settings.resident && hush.settings.background && !leaving) {
+            e.accepted = false
+            win.hide()
+            if (!hush.settings.told_tray) { hush.set("told_tray", true); tray.showMessage("Hush", hush.t.background_told) }
+        } else if (hush.recording.on && !leaving) { e.accepted = false; win.show(); close_.open() }
+        else { hush.shutdown(); Qt.exit(0) }          // quit() would ask this window again
+    }
+    function quit() { leaving = !hush.recording.on; if (hush.recording.on) { forward(); close_.open() } else win.close() }
+    function forward() { if (visibility === Window.Hidden || visibility === Window.Minimized) wasFull ? win.showMaximized() : win.showNormal(); win.raise(); win.requestActivate() }
+    // The window comes back where it was, unless that screen is gone.
+    property bool wasFull: false
+    onVisibilityChanged: function (now) { if (now === Window.Maximized) wasFull = true; else if (now === Window.Windowed) wasFull = false }
+    property var place: ({})
+    property bool aim: false          // the restored place is on a screen that exists
+    function keepPlace() { if (visibility === Window.Windowed) place = { x: x, y: y, w: width, h: height }; hush.keepPlace(JSON.stringify(Object.assign({}, place, { full: wasFull })), visibility === Window.Windowed) }
+    function restorePlace() {
+        let p = {}
+        try { p = JSON.parse(hush.settings.window || "{}") } catch (e) {}
+        place = p
+        const s = Qt.application.screens.find(s => p.x + 80 > s.virtualX && p.x < s.virtualX + s.width - 80 && p.y >= s.virtualY - 8 && p.y < s.virtualY + s.height - 80)
+        if (s) { width = Math.max(minimumWidth, Math.min(p.w, s.width)); height = Math.max(minimumHeight, Math.min(p.h, s.height)); x = p.x; y = p.y; aim = true }
+        wasFull = !!p.full
+        if (!startQuiet) wasFull ? win.showMaximized() : win.show()
+    }
     Binding { target: Theme; property: "still"; value: lessMotion || hush.settings.calm }
     Binding { target: Theme; property: "mode"; value: hush.settings.appearance }
     Binding { target: Theme; property: "room_"; value: hush.settings.room }
@@ -39,6 +65,7 @@ Window {
     Connections {
         target: hush
         function onOpened(uid) { win.page = "meeting"; hush.setScope("") }
+        function onShown() { win.forward() }
         function onToast(message) { toast.show(message) }
         function onRecordingChanged() { if (hush.recording.on && !win.wasRecording) win.page = "record"; win.wasRecording = hush.recording.on; if (!hush.recording.on && win.page === "record") win.page = "home" }
         function onModelsChanged() { if (win.page === "setup" && hush.setup.ready && !hush.setup.busy) win.go("home") }
@@ -116,6 +143,13 @@ Window {
                 TapHandler { onTapped: win.go("record") }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
+            Rectangle {
+                visible: hush.update.state !== "" && !hush.recording.on
+                width: parent.width; height: win.slim ? 44 : 84; radius: 14; color: Theme.lift
+                Label { visible: !win.slim; x: 14; y: 14; width: parent.width - 28; text: hush.t.update_ready.replace("{0}", hush.update.version); font.weight: Font.DemiBold }
+                Btn { x: win.slim ? (parent.width - width) / 2 : 6; y: win.slim ? 5 : 40; enabled: hush.update.state === "found"; icon_: win.slim ? "file" : ""; tip: win.slim ? hush.t.update_ready.replace("{0}", hush.update.version) : ""
+                    text: win.slim ? "" : hush.update.state === "loading" ? hush.t.update_loading.replace("{0}", Math.round(hush.update.progress * 100)) : hush.t.update_now; tone: Theme.lamp; onClicked: hush.installUpdate() }
+            }
             Btn { visible: !hush.recording.on && win.page !== "home"; width: parent.width; kind: "filled"; icon_: "mic"; implicitHeight: 40; text: win.slim ? "" : hush.t.record; tip: win.slim ? hush.t.record : ""; onClicked: hush.record("", "") }
             NavRow { slim: win.slim; text: hush.t.settings; icon_: "settings"; on: win.page === "settings"; onClicked: win.go("settings") }
         }
@@ -178,14 +212,28 @@ Window {
     }
     Rectangle {
         id: toast
-        function show(m) { words.text = m; opacity = 1; hide.restart() }
+        function show(m) { words.text = m; opacity = 1; fade.restart() }
         anchors { horizontalCenter: stage.horizontalCenter; bottom: stage.bottom; bottomMargin: 24 }
         width: Math.min(560, words.implicitWidth + 40); height: words.implicitHeight + 24; radius: 14; color: Theme.ink; opacity: 0; visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.still ? 0 : 160 } }
         Label { id: words; anchors.centerIn: parent; width: Math.min(520, implicitWidth); wrapMode: Text.Wrap; color: Theme.paper; Accessible.role: Accessible.AlertMessage; Accessible.name: text }
-        Timer { id: hide; interval: 4200; onTriggered: toast.opacity = 0 }
+        Timer { id: fade; interval: 4200; onTriggered: toast.opacity = 0 }
     }
     FileDialog { id: picker; nameFilters: ["Audio, video, text (*.wav *.mp3 *.m4a *.mp4 *.mov *.mkv *.ogg *.opus *.flac *.webm *.aac *.wma *.txt *.md *.srt *.vtt)"]; onAccepted: hush.importFile(selectedFile) }
     Dialogue { id: close_; title: hush.t.close_title; body: hush.t.close_body; confirm: hush.t.close_yes; onConfirmed: { win.leaving = true; win.close() } }
+    Native.SystemTrayIcon {
+        id: tray
+        visible: hush.settings.resident && hush.settings.background
+        icon.source: trayIcon
+        tooltip: hush.recording.on ? "Hush  " + hush.t.s_recording : "Hush"
+        onActivated: reason => { if (reason !== Native.SystemTrayIcon.Context) win.forward() }
+        onMessageClicked: win.forward()
+        menu: Native.Menu {
+            Native.MenuItem { text: hush.t.open_hush; onTriggered: win.forward() }
+            Native.MenuItem { text: hush.recording.on ? hush.t.finish : hush.t.record; onTriggered: { if (hush.recording.on) hush.finish(true); else hush.record("", "") } }
+            Native.MenuSeparator {}
+            Native.MenuItem { text: hush.t.quit; onTriggered: win.quit() }
+        }
+    }
     Pill { mainActive: win.active || win.leaving }
 }

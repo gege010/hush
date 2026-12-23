@@ -170,6 +170,32 @@ class AppTests(unittest.TestCase):
         self.assertGreaterEqual(seen, 9)
         self.assertEqual([p for p in problems if "undefined" in p], [])
 
+    def test_window_place_is_kept_and_damage_is_ignored(self):
+        self.hush.set("window", "not json")
+        self.assertEqual(self.hush.kept_place(), {})
+        self.hush.keepPlace('{"x": 5, "y": 6, "w": 1000, "h": 700, "full": false}', True)
+        self.assertEqual((self.hush.kept_place()["x"], self.hush.kept_place()["w"]), (5, 1000))
+        self.hush.set("window", "")
+
+    def test_update_is_offered_and_waits_for_running_work(self):
+        found = {"version": "99.0", "url": "https://github.com/x", "size": 5, "sha256": "aa"}
+        with patch("hush.system.newest", return_value=found), patch("hush.system.installed", return_value=True):
+            self.hush.checkUpdate(True)
+            self.wait(lambda: self.hush.update["state"] == "found")
+            self.assertEqual((self.hush.update["version"], self.hush.update["can"]), ("99.0", True))
+            self.hush.job = object()
+            with patch("hush.system.fetch") as fetch:
+                self.hush.installUpdate()
+                self.assertFalse(fetch.called)
+            self.hush.job = None
+            with patch("hush.system.fetch", side_effect=ValueError("checksum")), patch("hush.system.run_setup") as run:
+                self.hush.installUpdate()
+                self.wait(lambda: self.hush.update["state"] == "found")
+                self.assertFalse(run.called)
+        with patch("hush.system.newest", return_value={}):
+            self.hush.checkUpdate(True)
+            self.wait(lambda: self.hush.update["state"] == "")
+
     def test_failure_is_explained(self):
         uid = self.hush.lib.new("Kosong")
         self.hush.writeNotes(uid)

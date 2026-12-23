@@ -1,4 +1,5 @@
 """Recording: microphone and computer sound as two aligned 16 kHz tracks."""
+import math
 from pathlib import Path
 import queue
 import struct
@@ -84,9 +85,50 @@ def silence_file(path, start, end):
     raise ValueError("not_wav")
 
 
-def decode(path, rate=RATE):
-    from faster_whisper.audio import decode_audio
-    return decode_audio(str(path), sampling_rate=rate)
+def decode(path):
+    """Any sound or video file as 16 kHz mono floats."""
+    import wave
+    try:
+        with wave.open(str(path), "rb") as wav:
+            if wav.getframerate() == RATE and wav.getsampwidth() == 2:          # what Hush records itself
+                return np.frombuffer(wav.readframes(wav.getnframes()), "<i2").reshape(-1, wav.getnchannels()).mean(axis=1, dtype=np.float32) / 32768
+    except (wave.Error, EOFError):
+        pass
+    # Everything else goes through the FFmpeg that comes with Qt, so Hush needs no second copy.
+    from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
+    from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
+    kinds = QAudioFormat.SampleFormat
+    kinds = {kinds.UInt8: ("u1", 128, 128), kinds.Int16: ("<i2", 0, 32768), kinds.Int32: ("<i4", 0, 2147483648), kinds.Float: ("<f4", 0, 1)}
+    app = QCoreApplication.instance() or QCoreApplication([])
+    decoder, loop, parts, resampler = QAudioDecoder(), QEventLoop(), [], [None]
+    stalled = QTimer(interval=30000, singleShot=True)
+
+    def take():
+        while decoder.bufferAvailable():
+            block = decoder.read()          # in the file's own rate: Qt stalls on some MP3 files when asked to resample
+            form = block.format()
+            kind, zero, full = kinds[form.sampleFormat()]
+            sound = np.frombuffer(bytes(block.constData()), kind).reshape(-1, form.channelCount()).mean(axis=1, dtype=np.float64)
+            resampler[0] = resampler[0] or Resampler(form.sampleRate())
+            parts.append(resampler[0].feed((sound - zero) * (32768 / full)))
+        stalled.start()
+    decoder.setSource(QUrl.fromLocalFile(str(path)))
+    decoder.bufferReady.connect(take)
+    for end in (decoder.finished, decoder.error, stalled.timeout):
+        end.connect(loop.quit)
+    stalled.start()
+    decoder.start()
+    if decoder.error() == QAudioDecoder.Error.NoError:
+        loop.exec()
+    take()
+    if parts:
+        parts.append(resampler[0].feed(np.zeros(resampler[0].half)))
+    broken = not parts or decoder.error() != QAudioDecoder.Error.NoError
+    decoder.stop()
+    del app
+    if broken and not any(map(len, parts)):
+        raise ValueError("no_audio")
+    return np.concatenate(parts).astype(np.float32) / 32768 if parts else np.zeros(0, np.float32)
 
 
 def import_audio(source, target):
@@ -135,9 +177,7 @@ def duration(folder):
                 longest = max(longest, wav.getnframes() / wav.getframerate())
         except (wave.Error, EOFError, OSError):
             try:
-                import av
-                with av.open(str(path)) as media:
-                    longest = max(longest, (media.duration or 0) / 1e6)
+                longest = max(longest, len(decode(path)) / RATE)
             except Exception:
                 continue
     return longest
@@ -191,15 +231,42 @@ def speakers():
     return [r for r in microphones() if any(w in r["name"].lower() for w in words)]
 
 
+class Resampler:
+    """Streams 16-bit sound from any rate to 16 kHz: a windowed sinc, looked up by phase."""
+
+    def __init__(self, rate):
+        shared = math.gcd(rate, RATE)
+        self.up, self.down, self.count = RATE // shared, rate // shared, 0
+        cut = min(1.0, RATE / rate) * 0.94
+        self.half = int(np.ceil(20 / cut))
+        at = np.arange(1 - self.half, self.half + 1) - np.arange(self.up)[:, None] / self.up
+        table = np.sinc(at * cut) * (0.5 + 0.5 * np.cos(np.pi * np.clip(at / self.half, -1, 1)))
+        self.table = (table / table.sum(axis=1, keepdims=True)).astype(np.float32)
+        self.held, self.first = np.zeros(self.half, np.float32), -self.half          # input kept, and the index of its first sample
+
+    def feed(self, samples):
+        self.held = np.concatenate((self.held, samples.astype(np.float32)))
+        ready = self.first + len(self.held) - self.half          # positions before this have all their neighbours
+        stop = max(self.count, -(-ready * self.up // self.down))
+        place = np.arange(self.count, stop) * self.down
+        if not len(place):
+            return np.zeros(0, "<i2")
+        windows = np.lib.stride_tricks.sliding_window_view(self.held, 2 * self.half)
+        out = np.einsum("ij,ij->i", windows[place // self.up + 1 - self.half - self.first], self.table[place % self.up])
+        self.count = stop
+        drop = stop * self.down // self.up + 1 - self.half - self.first
+        self.held, self.first = self.held[drop:], self.first + drop
+        return np.clip(np.rint(out), -32768, 32767).astype("<i2")
+
+
 class Track:
     """Resamples one device to 16 kHz and keeps it on the meeting clock."""
 
     def __init__(self, recorder, label, rate, channels):
-        import av
         self.recorder, self.label, self.rate, self.channels = recorder, label, rate, channels
         self.wav = WavFile(recorder.folder / f"{label}.wav")
-        self.resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
-        self.av, self.level = av, 0.0
+        self.resampler = Resampler(rate)
+        self.level = 0.0
 
     def feed(self, data):
         self.recorder.inbox.put((self, data, time.monotonic()))
@@ -210,13 +277,9 @@ class Track:
             self.level = 0.0
             return
         samples = np.frombuffer(data, "<i2").reshape(-1, self.channels)
-        mono = samples.mean(axis=1).astype("<i2") if self.channels > 1 else samples[:, 0]
-        frame = self.av.AudioFrame.from_ndarray(mono.reshape(1, -1).copy(), format="s16", layout="mono")
-        frame.sample_rate = self.rate
-        out = [f.to_ndarray().reshape(-1) for f in self.resampler.resample(frame)]
-        if not out:
+        block = self.resampler.feed(samples.mean(axis=1))
+        if not len(block):
             return
-        block = np.concatenate(out)
         # Loopback devices stop calling back while nothing plays. Fill the hole so both tracks share one clock.
         behind = int(rec.clock(arrived) * RATE) - self.wav.frames - len(block)
         if behind > RATE * 0.4:

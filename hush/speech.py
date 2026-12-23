@@ -1,9 +1,11 @@
-"""Speech to text with Whisper, after a meeting and while it happens."""
+"""Speech to text with Whisper or Parakeet, after a meeting and while it happens."""
 from difflib import SequenceMatcher
 import gc
 import os
 import queue
+import sys
 import threading
+import types
 
 import numpy as np
 
@@ -11,7 +13,9 @@ from . import catalog
 from .audio import CALL, MIC, RATE, decode, track_kind, tracks
 
 _lock = threading.Lock()
-_loaded = (None, None)
+_loaded = {}
+PARAKEET = "parakeet-v3"
+PARAKEET_KNOWS = set("en es fr de bg hr cs da nl et fi el hu it lv lt mt pl pt ro sk sl sv ru uk".split())
 
 
 def available():
@@ -28,22 +32,84 @@ def live_model(preferred):
     return preferred if preferred in have else (have[0] if have else None)
 
 
+def _whisper():
+    """faster-whisper without the parts Hush does not use: a second FFmpeg and a downloader that would bypass net.py."""
+    for name in ("av", "huggingface_hub"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+    import faster_whisper
+    return faster_whisper
+
+
 def _model(model_id):
-    global _loaded
-    if _loaded[0] != model_id:
-        from faster_whisper import WhisperModel
-        _loaded = (None, None)
+    if model_id not in _loaded:
+        while len(_loaded) > 1:          # Parakeet may keep one Whisper beside it, for languages it does not know
+            _loaded.pop(next(iter(_loaded)))
+        if model_id != PARAKEET and PARAKEET not in _loaded:
+            _loaded.clear()
         gc.collect()
         threads = max(2, (os.cpu_count() or 4) // 2)
-        _loaded = (model_id, WhisperModel(str(catalog.folder(model_id)), device="cpu", compute_type="int8", cpu_threads=threads))
-    return _loaded[1]
+        folder = catalog.folder(model_id)
+        if model_id == PARAKEET:
+            import sherpa_onnx
+            _loaded[model_id] = sherpa_onnx.OfflineRecognizer.from_transducer(
+                *(str(folder / f"{part}.int8.onnx") for part in ("encoder", "decoder", "joiner")), str(folder / "tokens.txt"), num_threads=threads, model_type="nemo_transducer")
+        else:
+            _loaded[model_id] = _whisper().WhisperModel(str(folder), device="cpu", compute_type="int8", cpu_threads=threads)
+    return _loaded[model_id]
 
 
 def unload():
-    global _loaded
     with _lock:
-        _loaded = (None, None)
+        _loaded.clear()
         gc.collect()
+
+
+def suited(model_id, language, samples=None):
+    """(model, language) that can really do the job. Parakeet knows 25 languages, so others go to Whisper."""
+    if model_id != PARAKEET:
+        return model_id, language
+    others = [m for m in available() if m != PARAKEET]
+    if not language and others and samples is not None:
+        with _lock:
+            found, sure, _ = _model(others[0]).detect_language(samples[:RATE * 60], vad_filter=True)
+        language = found if sure > 0.5 else ""
+    if not language or language in PARAKEET_KNOWS:
+        return model_id, language
+    if others:
+        return others[-1], language
+    if language == MIXED:
+        return model_id, ""
+    raise ValueError("parakeet_language")
+
+
+def _parakeet(samples, report, cancelled):
+    """Lines with word times. Speech is cut at pauses first, because the model takes short pieces."""
+    _whisper()
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    model, rows = _model(PARAKEET), []
+    for part in get_speech_timestamps(samples, VadOptions(max_speech_duration_s=24, min_silence_duration_ms=500, speech_pad_ms=200)):
+        if cancelled():
+            raise catalog.Cancelled
+        stream, offset = model.create_stream(), part["start"] / RATE
+        stream.accept_waveform(RATE, samples[part["start"]:part["end"]])
+        model.decode_stream(stream)
+        found, words = stream.result, []
+        ends = [*found.timestamps[1:], (part["end"] - part["start"]) / RATE]
+        for token, start, end in zip(found.tokens, found.timestamps, ends):
+            end = offset + min(end, start + 0.6)
+            if token.startswith((" ", "\u2581")) or not words:
+                words.append([offset + start, end, " " + token.strip(" \u2581")])
+            else:
+                words[-1][1:] = [end, words[-1][2] + token]
+        line = []
+        for word, after in zip(words, [*words[1:], None]):
+            line.append(tuple(word))
+            if after is None or after[0] - word[1] > 0.9 or (word[2].endswith((".", "?", "!")) and len(line) > 2) or word[1] - line[0][0] > 14:
+                rows.append({"start": line[0][0], "end": line[-1][1], "text": "".join(w[2] for w in line).strip(), "words": line})
+                line = []
+        if report:
+            report(min(1.0, part["end"] / len(samples)))
+    return [r for r in rows if r["text"]]
 
 
 CODES = """af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko
@@ -56,6 +122,10 @@ def transcribe(samples, model_id, language="", vocabulary="", words=False, repor
     if not catalog.installed(model_id or ""):
         raise ValueError("speech_model_missing")
     total, rows = len(samples) / RATE, []
+    model_id, language = suited(model_id, language, samples)
+    if model_id == PARAKEET:
+        with _lock:
+            return _parakeet(samples, report, cancelled), language
     with _lock:
         found, info = _model(model_id).transcribe(
             samples, language=None if language in ("", MIXED) else language, multilingual=language == MIXED, beam_size=3, vad_filter=True, word_timestamps=words,

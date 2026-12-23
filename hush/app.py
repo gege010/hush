@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 
-def native_frame(window):
+def native_frame(window, backend):
     """Hush draws its own title bar (see Main.qml). Give the window back what Windows removes with the old one:
     snapping, minimising from the taskbar, the system menu and round corners."""
     if sys.platform != "win32":
@@ -19,9 +19,23 @@ def native_frame(window):
     user.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
     corner = ctypes.c_int(2)
     ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(corner), 4)
+    from PySide6.QtCore import QTimer
+
+    def outer():
+        box = wintypes.RECT()
+        user.GetWindowRect(handle, ctypes.byref(box))
+        return [box.left, box.top, box.right - box.left, box.bottom - box.top]
+
+    def settle():
+        """Qt adds a few pixels on every start, so the last size is put back exactly as Windows measured it."""
+        kept = backend.kept_place()
+        if len(kept.get("outer", [])) == 4 and window.property("aim") and not window.property("wasFull"):
+            user.SetWindowPos(handle, None, *kept["outer"], 0x0004 | 0x0010)
+    backend.outer = outer
+    QTimer.singleShot(0, window, settle)
 
 
-def build(root=None, background=True):
+def build(root=None, background=True, quiet=False):
     """Returns (app, engine, backend). Tests call this too."""
     os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     from PySide6.QtCore import QUrl
@@ -40,42 +54,17 @@ def build(root=None, background=True):
     engine.rootContext().setContextProperty("hush", backend)
     from .hardware import less_motion
     engine.rootContext().setContextProperty("lessMotion", less_motion())
+    engine.rootContext().setContextProperty("trayIcon", QUrl.fromLocalFile(str(paths.assets("hush.ico" if sys.platform == "win32" else "hush.svg"))))
+    engine.rootContext().setContextProperty("startQuiet", quiet and backend.setting("background"))
     from . import __version__
     engine.rootContext().setContextProperty("appVersion", __version__)
     engine.load(QUrl.fromLocalFile(str(paths.resource("qml", "Main.qml"))))
     if not engine.rootObjects():
         raise SystemExit("The interface could not be loaded.")
     window = engine.rootObjects()[0]
-
-    native_frame(window)
+    native_frame(window, backend)
     app.aboutToQuit.connect(backend.shutdown)
     return app, engine, backend
-
-
-def _door_name():
-    import hashlib
-    from . import paths
-    return "hush-" + hashlib.sha256(str(paths.library_dir()).encode()).hexdigest()[:16]
-
-
-def show_running():
-    """Two copies must not share one library. A second start only brings the first window forward."""
-    from PySide6.QtNetwork import QLocalSocket
-    socket = QLocalSocket()
-    socket.connectToServer(_door_name())
-    found = socket.waitForConnected(300)
-    socket.close()
-    return found
-
-
-def listen_for_second_start(show):
-    from PySide6.QtNetwork import QLocalServer
-    door = QLocalServer()
-    QLocalServer.removeServer(_door_name())          # left behind by a crash on macOS and Linux
-    door.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
-    door.newConnection.connect(lambda: (door.nextPendingConnection().close(), show()))
-    door.listen(_door_name())
-    return door
 
 
 def main():
@@ -89,13 +78,30 @@ def main():
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Hush.Hush")
     from PySide6.QtGui import QGuiApplication
+    from . import system
     first = QGuiApplication(sys.argv[:1])
-    if show_running():
+    if "--quit" in sys.argv:
+        return system.quit_running()
+    if system.knock() is not None:          # two copies must not share one library
         return 0
-    app, engine, backend = build()
+    system.keep_log()
+    first.setQuitOnLastWindowClosed(False)          # Main.qml decides: closing may only hide the window
+    app, engine, backend = build(quiet="--quiet" in sys.argv)
+
+    def answer(word):
+        if word == b"quit":
+            if backend.rec:
+                return b"recording"
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(50, lambda: first.exit(0))          # quit() would ask the window, which only hides
+        elif word != b"alive":
+            backend.shown.emit()
+        return b"ok"
+    door = system.open_door(answer)
     window = engine.rootObjects()[0]
-    door = listen_for_second_start(lambda: (window.show(), window.raise_(), window.requestActivate()))
+    first.commitDataRequest.connect(lambda _: window.setProperty("leaving", True))          # Windows is signing out
     code = first.exec()
     door.close()
+    backend.shutdown()
     del engine
     return code
