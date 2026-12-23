@@ -87,6 +87,7 @@ class AskTests(unittest.TestCase):
         text, used = ask.renumber("Ya [3], betul [S1, 3] [9].", sources)
         self.assertEqual(text, "Ya [1], betul [2][1].")
         self.assertEqual([s["n"] for s in used], [2, 0])
+        self.assertEqual(ask.renumber("Ya [1][1] [1], betul [1][2].", sources)[0], "Ya [1], betul [1][2].")
 
     def test_a_citation_to_the_wrong_excerpt_is_moved(self):
         sources = [{"text": "Peluncuran tetap tanggal lima belas Januari"}, {"text": "Uji beban minggu depan"}]

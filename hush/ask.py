@@ -138,4 +138,5 @@ def renumber(reply, sources):
             order.append(number)
         return f"[{order.index(number) + 1}]"
     text = SOURCE.sub(swap, reply)
+    text = re.sub(r"(\[\d+\])(?:\s*\1)+", r"\1", text)          # the same source twice in a row
     return re.sub(r" +([.,])", r"\1", text).strip(), [sources[n - 1] for n in order]
