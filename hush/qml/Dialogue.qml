@@ -15,6 +15,7 @@ T.Popup {
     anchors.centerIn: parent
     width: Math.min(440, parent ? parent.width - 40 : 440)
     padding: 26
+    implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding          // templates do not size themselves
     modal: true; focus: true
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
     T.Overlay.modal: Rectangle { color: Theme.dark ? "#a00a110e" : "#66304038" }

@@ -36,6 +36,20 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(json.loads(replies[5]["content"][0]["text"])[0]["text"], "Kirim draf")
         lib.close()
 
+    def test_changes_need_permission(self):
+        lib = Library(tempfile.mkdtemp())
+        uid = lib.new("Lama")
+
+        def names(*flags):
+            calls = [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "rename_meeting", "arguments": {"meeting_id": uid, "title": "Baru"}}},
+                     {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "add_note", "arguments": {"meeting_id": uid, "note": "Ingat"}}}]
+            out = subprocess.run([sys.executable, "-m", "hush.share", "--db", str(lib.path), "mcp", *flags], input="\n".join(map(json.dumps, calls)),
+                                 capture_output=True, encoding="utf-8", timeout=40, cwd=Path(__file__).parent.parent).stdout
+            return len(json.loads(out.splitlines()[0])["result"]["tools"])
+        self.assertEqual((names(), lib.get(uid)["title"]), (3, "Lama"))
+        self.assertEqual((names("--allow-changes"), lib.get(uid)["title"], lib.get(uid)["jottings"]), (6, "Baru", "Ingat"))
+        lib.close()
+
     def test_webhook_is_signed_and_carries_no_content(self):
         with patch("hush.net.urlopen") as send:
             share.notify("https://example.org/hook", "secret", "abc")

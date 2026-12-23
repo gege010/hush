@@ -46,6 +46,29 @@ def markdown(meeting, segments, words):
     return "\n".join(out).strip() + "\n"
 
 
+def page(path, meeting, segments, words):
+    """One file that opens in any browser and loads nothing from the internet."""
+    out, listing = [], False
+    for kind, text, done in blocks(meeting["notes"]):
+        if (kind in ("bullet", "task")) != listing:
+            listing = not listing
+            out.append("<ul>" if listing else "</ul>")
+        body = inline(text)
+        out.append(f"<h2>{body}</h2>" if kind in ("h1", "h2") else f"<li>{body}</li>" if kind == "bullet"
+                   else f'<li class="task"><input type="checkbox" disabled{" checked" if done else ""}> {body}</li>' if kind == "task" else f"<p>{body}</p>")
+    out.append("</ul>" if listing else "")
+    if meeting["jottings"].strip():
+        out.append(f"<h2>{html.escape(words['my_notes'])}</h2><p>" + inline(meeting["jottings"]).replace("\n", "<br>") + "</p>")
+    if segments:
+        out.append(f"<details><summary>{html.escape(words['transcript'])}</summary>" + "".join(
+            f"<p><time>{clock(r['start'])}</time> <b>{html.escape(r['speaker'])}</b> {html.escape(r['text'])}</p>" for r in segments) + "</details>")
+    title = html.escape(meeting["title"] or "Hush")
+    path.write_text(f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>{title}</title><style>
+:root{{color-scheme:light dark;--lamp:light-dark(#0b6b4b,#6fd3a7)}}body{{max-width:42rem;margin:4rem auto;padding:0 1.5rem;font:17px/1.6 system-ui;background:light-dark(#fbfcfb,#1b2520);color:light-dark(#14211b,#e8efeb)}}
+h1{{font-size:2.2rem;line-height:1.15;font-weight:600;letter-spacing:-.02em}}h2{{font-size:1.2rem;margin:2rem 0 .4rem}}ul{{padding-left:1.2rem}}.task{{list-style:none;margin-left:-1.2rem}}
+summary{{cursor:pointer;margin-top:2.5rem;font-weight:600;color:var(--lamp)}}time{{color:var(--lamp);font-variant-numeric:tabular-nums}}</style></head><body><h1>{title}</h1>{''.join(out)}</body></html>""", encoding="utf-8")
+
+
 def docx(path, meeting, segments, words):
     from docx import Document
     from docx.shared import Pt, RGBColor
@@ -79,7 +102,7 @@ def docx(path, meeting, segments, words):
     doc.save(str(path))
 
 
-def page(meeting, segments, words):
+def sheet(meeting, segments, words):
     body = [f"<h1>{html.escape(meeting['title'])}</h1>"]
     for kind, text, done in blocks(meeting["notes"]):
         mark = ("☑ " if done else "☐ ") if kind == "task" else "•&nbsp; " if kind == "bullet" else ""
@@ -102,7 +125,7 @@ def pdf(path, meeting, segments, words):
     writer.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout.Unit.Millimeter)
     writer.setTitle(meeting["title"])
     document = QTextDocument()
-    document.setHtml(page(meeting, segments, words))
+    document.setHtml(sheet(meeting, segments, words))
     document.print_(writer)
 
 

@@ -46,14 +46,37 @@ def tasks(db_path):
         connection.close()
 
 
-def serve(db):
-    """A small read-only MCP server over stdio. No extra packages needed."""
+def change(db, uid, **fields):
+    """The few things an assistant may change, and only when the user allowed it: title, folder, own notes."""
+    from .library import Library
+    library = Library(Path(db).parent)
+    try:
+        row = library.get(uid)
+        if not row:
+            raise ValueError("no such meeting")
+        if "note" in fields:
+            fields = {"jottings": "\n".join(filter(None, (row["jottings"].rstrip(), str(fields["note"]).strip()[:4000])))}
+        library.update(uid, **{key: str(value).strip()[:4000] for key, value in fields.items()})
+        return {"ok": True}
+    finally:
+        library.close()
+
+
+def serve(db, changes=False):
+    """A small MCP server over stdio, read-only unless changes is on. No extra packages needed."""
     text = {"type": "string"}
     tools = {
         "search_meetings": ("Search meeting titles, notes and transcripts.", {"query": text}, [], lambda a: read(db, a.get("query", ""))),
         "get_meeting": ("Read one meeting with its notes and transcript.", {"meeting_id": text}, ["meeting_id"], lambda a: read(db, uid=a["meeting_id"])),
         "open_tasks": ("List action items that are not done yet.", {}, [], lambda a: tasks(db)),
     }
+    if changes:
+        one = lambda field: ({"meeting_id": text, field: text}, ["meeting_id", field])
+        tools |= {
+            "rename_meeting": ("Give a meeting a new title.", *one("title"), lambda a: change(db, a["meeting_id"], title=a["title"])),
+            "file_meeting": ("Put a meeting in a folder. An empty folder takes it out.", *one("folder"), lambda a: change(db, a["meeting_id"], folder=a["folder"])),
+            "add_note": ("Add a line to the user's own notes for a meeting.", *one("note"), lambda a: change(db, a["meeting_id"], note=a["note"])),
+        }
     sys.stdin.reconfigure(encoding="utf-8")
     sys.stdout.reconfigure(encoding="utf-8")
     for line in sys.stdin:
@@ -87,10 +110,10 @@ def main(argv=None):
     sub.add_parser("search").add_argument("query", nargs="?", default="")
     sub.add_parser("get").add_argument("id")
     sub.add_parser("tasks")
-    sub.add_parser("mcp")
+    sub.add_parser("mcp").add_argument("--allow-changes", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "mcp":
-        return serve(args.db)
+        return serve(args.db, args.allow_changes)
     value = tasks(args.db) if args.command == "tasks" else read(args.db, getattr(args, "query", ""), getattr(args, "id", None))
     print(json.dumps(value, ensure_ascii=False, indent=2))
 

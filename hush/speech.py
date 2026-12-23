@@ -46,6 +46,11 @@ def unload():
         gc.collect()
 
 
+CODES = """af am ar as az ba be bg bn bo br bs ca cs cy da de el en es et eu fa fi fo fr gl gu ha haw he hi hr ht hu hy id is it ja jw ka kk km kn ko
+la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa sd si sk sl sn so sq sr su sv sw ta te tg th tk tl tr tt uk ur uz vi yi yo zh yue""".split()
+MIXED = "*"          # people switch languages during the meeting
+
+
 def transcribe(samples, model_id, language="", vocabulary="", words=False, report=None, cancelled=lambda: False):
     """Returns (segments, language). Each segment has start, end, text and, on request, words."""
     if not catalog.installed(model_id or ""):
@@ -53,7 +58,7 @@ def transcribe(samples, model_id, language="", vocabulary="", words=False, repor
     total, rows = len(samples) / RATE, []
     with _lock:
         found, info = _model(model_id).transcribe(
-            samples, language=language or None, beam_size=3, vad_filter=True, word_timestamps=words,
+            samples, language=None if language in ("", MIXED) else language, multilingual=language == MIXED, beam_size=3, vad_filter=True, word_timestamps=words,
             condition_on_previous_text=False, hotwords=vocabulary.strip() or None)
         for part in found:
             if cancelled():
@@ -66,7 +71,7 @@ def transcribe(samples, model_id, language="", vocabulary="", words=False, repor
             timed = [(w.start, w.end, w.word) for w in part.words or []]
             # Segment times stretch over silence that was skipped. Word times do not.
             rows.append({"start": timed[0][0] if timed else part.start, "end": timed[-1][1] if timed else part.end, "text": text, "words": timed})
-    return rows, info.language if info.language_probability > 0.7 or language else ""
+    return rows, info.language if language != MIXED and (info.language_probability > 0.7 or language) else ""
 
 
 def without_echo(mic, call):
@@ -163,7 +168,7 @@ class Live(threading.Thread):
             except Exception as exc:
                 self.on_problem(str(exc))
                 return
-            self.language = self.language or language
+            self.language = self.language or language          # MIXED stays MIXED
             for row in rows:
                 row = {"start": start + row["start"], "end": start + row["end"], "text": row["text"]}
                 if kind == MIC and not without_echo([row], [r for k, r in self.recent if k == CALL]):

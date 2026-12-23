@@ -4,6 +4,7 @@ import json
 import locale
 from pathlib import Path
 import queue
+import re
 import shutil
 import sys
 import threading
@@ -12,15 +13,16 @@ import time
 from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Property, Signal, Slot, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from . import ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech
+from . import __version__, ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech
 from .engine import Engine
-from .library import Library, clock, parse_transcript
+from .library import Library, clock, parse_transcript, seconds
 from .roster import RosterBridge, meeting_room
 from .strings import TEXT, table
 
 DEFAULTS = {"ui_language": "", "appearance": "system", "name": "", "auto_notes": True, "speech_model": "", "notes_model": "", "language": "",
             "notes_language": "auto", "template": "general", "custom_style": "", "vocabulary": "", "diarize": True, "live": True, "detect": True,
-            "auto_stop": True, "keep_audio": True, "dictation": False, "calendar": "", "hook_url": "", "mic": "", "speaker": "", "setup_seen": False}
+            "auto_stop": True, "keep_audio": True, "dictation": False, "calendar": "", "hook_url": "", "mic": "", "speaker": "", "setup_seen": False,
+            "room": "library", "hue": "", "line": "silk", "reader": "sans", "size": "m", "slim": False, "calm": False, "shelf": True, "custom_templates": "[]", "mcp_changes": False}
 ALL = "*"
 
 
@@ -64,6 +66,8 @@ class Backend(QObject):
         self._text = table(self.language)
         self._query, self._folder = "", ""
         self._uid = ""
+        self._languages = None
+        self._prints = {}
         self._scope = ALL
         self._draft = None                 # question being answered: scope, question, text
         self._upcoming = []
@@ -181,7 +185,45 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=textChanged)
     def templates(self):
-        return [{"id": key, "name": self._text["tpl_" + key]} for key in (*notes.TEMPLATES, "custom")]
+        return [{"id": key, "name": self._text["tpl_" + key], "own": False, "text": ""} for key in notes.TEMPLATES] + [
+            {"id": key, "name": row["name"], "own": True, "text": row["text"]} for key, row in self._own_templates().items()]
+
+    def _own_templates(self):
+        try:
+            rows = json.loads(self.setting("custom_templates"))
+        except ValueError:
+            rows = {}
+        if not rows and self.setting("custom_style"):          # version 2.0 had a single one
+            rows = {"custom": {"name": self._text["tpl_custom"], "text": self.setting("custom_style")}}
+        return rows if isinstance(rows, dict) else {}
+
+    @Slot(str, str, str)
+    def saveTemplate(self, key, name, text):
+        if name.strip() and text.strip():
+            key = key or f"own-{int(time.time() * 1000)}"
+            self.store.setValue("custom_templates", json.dumps(self._own_templates() | {key: {"name": name.strip(), "text": text.strip()}}))
+            self.set("template", key)
+            self.textChanged.emit()
+
+    @Slot(str)
+    def removeTemplate(self, key):
+        rows = self._own_templates()
+        rows.pop(key, None)
+        self.store.setValue("custom_templates", json.dumps(rows))
+        self.store.setValue("custom_style", "")
+        self.set("template", "general")
+        self.textChanged.emit()
+
+    @Property("QVariantList", notify=textChanged)
+    def languages(self):
+        """Every language Whisper knows, by its own name, with the likely ones first."""
+        if self._languages is None:
+            from PySide6.QtCore import QLocale
+            odd = {"jw": "Basa Jawa", "su": "Basa Sunda", "haw": "ʻŌlelo Hawaiʻi", "yue": "粵語", "la": "Latina", "tl": "Tagalog", "ht": "Kreyòl ayisyen", "zh": "中文", "en": "English", "es": "Español", "pt": "Português", "sa": "संस्कृतम्"}
+            rows = [{"id": c, "name": odd.get(c) or (QLocale(c).nativeLanguageName() or c).capitalize()} for c in speech.CODES]
+            first = ["id", "en", "jw", "su", "ms"]
+            self._languages = [r for c in first for r in rows if r["id"] == c] + sorted((r for r in rows if r["id"] not in first), key=lambda r: r["name"].casefold())
+        return [{"id": "", "name": self._text["auto_detect"]}, {"id": speech.MIXED, "name": self._text["mixed"]}, *self._languages]
 
     # Library -----------------------------------------------------------------
 
@@ -211,6 +253,52 @@ class Backend(QObject):
     @Property("QVariantList", notify=changed)
     def recent(self):
         return [self._row(m) for m in self.lib.list(limit=6)]
+
+    @Slot(float, result=str)
+    def stamp(self, seconds_):
+        return clock(seconds_)
+
+    @Slot(str, result="QVariantList")
+    def print(self, uid):
+        """The voice print of a meeting: 40 pairs of loudness and speaker. Cached until its transcript or sound changes."""
+        row = self.lib.get(uid)
+        if not row or row["state"] == "recording":
+            return []
+        folder = self.lib.folder(uid)
+        cached = folder / "peaks.json"
+        key = (len(row["transcript"]), row["duration"], cached.stat().st_mtime if cached.exists() else 0, hash(row["transcript"]))
+        if uid in self._prints and self._prints[uid][0] == key:
+            return self._prints[uid][1]
+        rows = self.lib.segments(uid)
+        try:
+            peaks = json.loads(cached.read_text()) if cached.exists() else []
+        except ValueError:
+            peaks = []
+        length = row["duration"] or (rows[-1]["end"] if rows else 0)
+        out = []
+        if length and rows:
+            speakers = list(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))
+            for i in range(40):
+                at = (i + 0.5) / 40 * length
+                line = next((r for r in rows if r["start"] - length / 80 <= at <= r["end"] + length / 80), None)
+                loud = max(peaks[int(i / 40 * len(peaks)):int((i + 1) / 40 * len(peaks))] or [0]) if peaks else (0.35 + (len(line["text"]) * 37 + i * 53) % 60 / 100 if line else 0.04)
+                out.append([loud, speakers.index(line["speaker"]) if line and line["speaker"] else -1])
+        self._prints[uid] = (key, out)
+        return out
+
+    @Slot(str, result="QVariantList")
+    def lookup(self, query):
+        """Meetings for the command bar."""
+        return [self._row(m) for m in self.lib.list(query, limit=6)]
+
+    @Slot()
+    def refresh(self):
+        """Another program may have changed the library while Hush was in the background."""
+        stamp = self.lib.db.execute("PRAGMA data_version").fetchone()[0]
+        if stamp != getattr(self, "_stamp", stamp):
+            self.changed.emit()
+            self.meetingChanged.emit()
+        self._stamp = stamp
 
     @Property("QStringList", notify=changed)
     def folders(self):
@@ -287,7 +375,8 @@ class Backend(QObject):
         rows = self.lib.segments(self._uid)
         speakers = list(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))
         return self._row(row) | {
-            "notes": row["notes"], "jottings": row["jottings"], "stale": bool(row["stale"]), "duration": row["duration"], "raw_title": row["title"],
+            "notes": row["notes"], "jottings": row["jottings"], "jot_html": export.inline(row["jottings"], "at:", "MUTED").replace("\n", "<br>"),
+            "marks": [seconds(s) for s in export.STAMP.findall(row["jottings"])], "stale": bool(row["stale"]), "duration": row["duration"], "raw_title": row["title"],
             "blocks": [{"kind": k, "text": export.inline(t, "at:", "MUTED"), "done": d} for k, t, d in export.blocks(row["notes"])],
             "segments": [{"id": r["id"], "start": r["start"], "end": r["end"], "clock": clock(r["start"]), "speaker": r["speaker"], "text": r["text"],
                           "voice": speakers.index(r["speaker"]) if r["speaker"] else -1} for r in rows],
@@ -384,6 +473,8 @@ class Backend(QObject):
                 export.docx(path, meeting, segments, self._text)
             elif kind == ".pdf":
                 export.pdf(path, meeting, segments, self._text)
+            elif kind == ".html":
+                export.page(path, meeting, segments, self._text)
             elif kind == ".srt":
                 path.write_text(export.srt(segments), encoding="utf-8")
             else:
@@ -500,10 +591,15 @@ class Backend(QObject):
             return self.say("speech_model_missing")
         self._queue("transcribing", uid, lambda job: self._transcribe(job, uid))
 
-    def _transcribe(self, job, uid):
+    @Slot(str, str, str, int)
+    def transcribeWith(self, uid, model, language, people):
+        """Transcribe again with another model, language or number of speakers, without changing the settings."""
+        self._queue("transcribing", uid, lambda job: self._transcribe(job, uid, model, language, people))
+
+    def _transcribe(self, job, uid, model="", language=None, people=0):
         self.lib.update(uid, state="transcribing")
-        rows = speech.transcribe_meeting(self.lib.folder(uid), self.speech_model(), self.names(), self.setting("language"), self.setting("vocabulary"),
-                                         self.setting("diarize"), 0, self._report, job.stop.is_set)
+        rows = speech.transcribe_meeting(self.lib.folder(uid), model or self.speech_model(), self.names(), self.setting("language") if language is None else language, self.setting("vocabulary"),
+                                         self.setting("diarize"), people, self._report, job.stop.is_set)
         hushed = self.lib.quiet(uid)
         rows = [r for r in rows if not any(q["start"] <= (r["start"] + r["end"]) / 2 < q["end"] for q in hushed)]
         self.lib.set_segments(uid, rows)
@@ -533,9 +629,9 @@ class Backend(QObject):
             if time.monotonic() - last[0] > 0.12:
                 last[0], self._preview = time.monotonic(), text
                 self.on_main(self.jobChanged.emit)
-        template = self.setting("template")
+        template, own = self.setting("template"), self._own_templates()
         data, markdown, _ = notes.write(self.engine, self.notes_model(), self.lib.segments(uid), self.setting("notes_language"),
-                                        self.setting("custom_style") if template == "custom" else template, "", meeting["jottings"], show, self._report, job.stop.is_set)
+                                        own[template]["text"] if template in own else template if template in notes.TEMPLATES else "general", "", meeting["jottings"], show, self._report, job.stop.is_set)
         plain = {pair for key in ("new_meeting",) for pair in TEXT[key]}
         if meeting["title"] in plain and data["title"]:
             self.lib.update(uid, title=data["title"])
@@ -966,7 +1062,26 @@ class Backend(QObject):
             config = {"command": sys.executable, "args": ["--share", "--db", database, "mcp"]}
         else:
             config = {"command": sys.executable, "args": ["-m", "hush.share", "--db", database, "mcp"], "cwd": str(Path(__file__).resolve().parent.parent)}
+        if self.setting("mcp_changes"):
+            config["args"].append("--allow-changes")
         self.copy(json.dumps({"mcpServers": {"hush": config}}, indent=2))
+
+    @Slot()
+    def checkUpdate(self):
+        """Only when asked: one request to GitHub, written to the ledger like any other."""
+        def go():
+            from urllib.error import HTTPError
+            try:
+                with net.open_url("https://api.github.com/repos/gege010/hush/releases/latest", "update") as response:
+                    latest = json.loads(response.read(200_000)).get("tag_name", "").lstrip("v")
+            except HTTPError as exc:
+                latest = "" if exc.code == 404 else None
+            except Exception:
+                latest = None
+            number = lambda v: tuple(int(n) for n in re.findall(r"\d+", v)[:3])
+            newer = bool(latest) and number(latest) > number(__version__)
+            self.on_main(lambda: self.say("network_down") if latest is None else self.say("update_new", latest) if newer else self.say("update_none", __version__))
+        threading.Thread(target=go, daemon=True).start()
 
     # Dictation -----------------------------------------------------------------------------------
 

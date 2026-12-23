@@ -2,9 +2,11 @@
 <h1 align="center">Hush</h1>
 <p align="center">Catatan rapat yang tidak pernah keluar dari komputer Anda.<br><a href="README.md">English</a></p>
 
-![Halaman rapat di Hush](docs/meeting.id.png)
+![Beranda Hush](docs/home.id.png)
 
 Hush merekam rapat, menulis transkrip, membedakan pembicara, lalu menyusun catatan dan tindak lanjut. Setelah itu Anda bisa bertanya tentang satu rapat atau semuanya. Semua berjalan di komputer Anda dengan model open-weight. Tidak ada akun, langganan, kunci API, atau bot yang ikut masuk ke rapat.
+
+![Halaman rapat di Hush](docs/meeting.id.png)
 
 ## Kemampuan
 
@@ -13,11 +15,20 @@ Hush merekam rapat, menulis transkrip, membedakan pembicara, lalu menyusun catat
 - **Tanya.** Untuk satu rapat, satu folder, atau semuanya. Jawaban menunjukkan sumbernya.
 - **Off the record.** Sekali tekan, suara tidak disimpan. Ada juga tombol untuk menghapus 30 detik terakhir, dan bagian mana pun dari rapat yang sudah selesai bisa dihapus.
 - **Catatan pemakaian internet.** Pengaturan menampilkan kapan dan untuk apa Hush memakai internet. Isi rapat tidak pernah dikirim.
-- **Pembicara** dipisahkan otomatis dan bisa Anda beri nama.
+- **Pembicara** dipisahkan otomatis, bisa diberi nama, terlihat porsi bicaranya, dan bisa diikuti satu per satu.
+- **100 bahasa,** dikenali otomatis, Anda pilih, atau campuran dalam satu rapat. Transkripsi bisa diulang dengan model, bahasa, atau jumlah pembicara lain.
+- **Tandai momen** saat mendengarkan, lalu kembali ke sana nanti.
+- **Gaya catatan buatan sendiri** di samping yang bawaan.
 - **Tindak lanjut** dari semua rapat dalam satu daftar.
 - **Transkrip langsung, kalender, deteksi panggilan, dan dikte** ke aplikasi apa pun dengan Ctrl+Alt+Spasi atau pintasan cadangannya (Windows).
-- **Impor** audio, video, subtitle, dan teks. **Ekspor** ke Word, PDF, Markdown, dan SRT.
+- **Impor** audio, video, subtitle, dan teks. **Ekspor** ke Word, PDF, Markdown, SRT, dan halaman web.
 - **Terhubung ke alat lain** lewat server MCP lokal, baris perintah, dan webhook bertanda tangan.
+
+## Atur sesuai selera
+
+![Enam ruang](docs/rooms.png)
+
+Ada enam ruang, masing-masing dengan siang dan malam. Geser lampu ke warna apa pun, pilih bentuk garis, huruf dan ukuran catatan, serta sidebar lebar atau ramping. Tekan `Ctrl+K` untuk mencari rapat, bertanya, atau menjalankan perintah.
 
 ## Memulai
 

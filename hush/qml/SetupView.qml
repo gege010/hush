@@ -21,7 +21,7 @@ Item {
                 Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.rule }
             }
         }
-        Label { text: hush.t.setup_picked.replace("{0}", v.s.memory); color: Theme.soft; font.pixelSize: 13 }
+        Label { text: hush.t.setup_picked.replace("{0}", v.s.memory); color: Theme.soft; font.pixelSize: Theme.px(13) }
         Item {
             width: parent.width; height: 46
             Row {

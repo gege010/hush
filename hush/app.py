@@ -4,19 +4,21 @@ from pathlib import Path
 import sys
 
 
-def paint_title_bar(window, dark):
-    """Windows 11: make the title bar the colour of the page beneath it."""
+def native_frame(window):
+    """Hush draws its own title bar (see Main.qml). Give the window back what Windows removes with the old one:
+    snapping, minimising from the taskbar, the system menu and round corners."""
     if sys.platform != "win32":
         return
     import ctypes
     from ctypes import wintypes
-    set_attribute = ctypes.windll.dwmapi.DwmSetWindowAttribute
-    set_attribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
-    paper = 0x262B20 if dark else 0xFBFCFB          # 0x00BBGGRR
-    for attribute, value in ((20, int(dark)), (35, paper)):
-        ctypes.c_uint(value)
-        number = ctypes.c_uint(value)
-        set_attribute(int(window.winId()), attribute, ctypes.byref(number), 4)
+    user, handle = ctypes.windll.user32, wintypes.HWND(int(window.winId()))
+    user.GetWindowLongPtrW.restype = user.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    user.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    style = user.GetWindowLongPtrW(handle, -16)
+    user.SetWindowLongPtrW(handle, -16, style | 0x00010000 | 0x00020000 | 0x00080000)          # maximise, minimise, system menu
+    user.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+    corner = ctypes.c_int(2)
+    ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(corner), 4)
 
 
 def build(root=None, background=True):
@@ -36,21 +38,16 @@ def build(root=None, background=True):
     backend = Backend(root, background)
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("hush", backend)
-    engine.rootContext().setContextProperty("appIcon", QUrl.fromLocalFile(str(paths.assets("hush.svg"))))
     from .hardware import less_motion
     engine.rootContext().setContextProperty("lessMotion", less_motion())
+    from . import __version__
+    engine.rootContext().setContextProperty("appVersion", __version__)
     engine.load(QUrl.fromLocalFile(str(paths.resource("qml", "Main.qml"))))
     if not engine.rootObjects():
         raise SystemExit("The interface could not be loaded.")
     window = engine.rootObjects()[0]
 
-    def repaint():
-        from PySide6.QtCore import Qt
-        mode = backend.setting("appearance")
-        paint_title_bar(window, mode == "dark" or mode == "system" and app.styleHints().colorScheme() == Qt.ColorScheme.Dark)
-    repaint()
-    backend.settingsChanged.connect(repaint)
-    app.styleHints().colorSchemeChanged.connect(repaint)
+    native_frame(window)
     app.aboutToQuit.connect(backend.shutdown)
     return app, engine, backend
 

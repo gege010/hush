@@ -6,9 +6,8 @@ TEXT = {
     "record": ("Mulai rekam", "Start recording"), "import": ("Impor file", "Import a file"), "blank": ("Catatan kosong", "Blank note"),
     "back_to_recording": ("Kembali ke rekaman", "Back to recording"),
     # home
-    "quiet_title": ("Hening. Tidak ada yang direkam.", "Quiet. Nothing is being recorded."),
-    "quiet_body": ("Garis ini datar karena mikrofon mati. Mulai merekam dan ia akan bergerak mengikuti percakapan.",
-                   "This line is flat because the microphone is off. Start recording and it moves with the conversation."),
+    "quiet_title": ("Hening.", "Quiet."),
+    "quiet_body": ("Tidak ada yang direkam. Sentuh garisnya, lalu dengarkan ia kembali diam.", "Nothing is being recorded. Touch the line and watch it settle."),
     "upcoming": ("Berikutnya", "Coming up"), "recent": ("Terakhir", "Recent"), "see_all": ("Lihat semua", "See all"),
     "join_record": ("Gabung dan rekam", "Join and record"), "empty_home": ("Rapat pertama Anda akan muncul di sini.", "Your first meeting will appear here."),
     "empty_search": ("Tidak ada rapat yang cocok.", "No meetings match."), "today": ("Hari ini", "Today"), "yesterday": ("Kemarin", "Yesterday"),
@@ -72,7 +71,7 @@ TEXT = {
     "model_download": ("Mengunduh model", "Downloaded a model"), "calendar": ("Membaca kalender Anda", "Read your calendar"), "webhook": ("Memberi tahu webhook Anda", "Notified your webhook"),
     "open_library": ("Buka folder pustaka", "Open library folder"), "calendar_address": ("Alamat kalender privat", "Private calendar address"), "calendar_hint": ("Tautan iCal dari Google, Outlook, atau Apple", "The iCal link from Google, Outlook or Apple"),
     "calendar_file": ("Buka file .ics", "Open an .ics file"), "save": ("Simpan", "Save"), "mcp_title": ("Hubungkan ke asisten AI", "Connect an AI assistant"),
-    "mcp_body": ("Tambahkan ini sebagai server MCP lokal. Asisten hanya bisa membaca, dan mungkin mengirim yang dibacanya ke layanannya sendiri.", "Add this as a local MCP server. The assistant can only read, and may send what it reads to its own service."), "copy_config": ("Salin konfigurasi", "Copy configuration"),
+    "mcp_body": ("Tambahkan ini sebagai server MCP lokal. Asisten hanya bisa membaca, kecuali Anda mengizinkan perubahan di bawah, dan mungkin mengirim yang dibacanya ke layanannya sendiri.", "Add this as a local MCP server. The assistant can only read unless you allow changes below, and may send what it reads to its own service."), "copy_config": ("Salin konfigurasi", "Copy configuration"),
     "webhook_title": ("Webhook saat catatan siap", "Webhook when notes are ready"), "webhook_secret_hint": ("Rahasia, berlaku sampai Hush ditutup", "Secret, kept until Hush closes"),
     # prompts
     "call_started": ("{0} sedang berlangsung", "{0} call in progress"), "call_record": ("Rekam", "Record"), "call_ended": ("Rapat sudah selesai?", "Has the call ended?"), "keep_going": ("Terus rekam", "Keep recording"), "dismiss": ("Tutup", "Dismiss"),
@@ -80,6 +79,27 @@ TEXT = {
     # templates
     "tpl_general": ("Umum", "General"), "tpl_standup": ("Stand-up", "Stand-up"), "tpl_retro": ("Retrospektif", "Retrospective"), "tpl_client": ("Klien", "Client"), "tpl_interview": ("Wawancara", "Interview"),
     "tpl_project": ("Rencana proyek", "Project plan"), "tpl_lecture": ("Kuliah", "Lecture"), "tpl_one_on_one": ("Empat mata", "One-on-one"), "tpl_custom": ("Gaya sendiri", "Your own"), "custom_style": ("Jelaskan catatan yang Anda inginkan", "Describe the notes you want"),
+    # rooms and appearance
+    "look": ("Tampilan", "Appearance"), "room_library": ("Ruang baca", "Reading room"), "room_snowfall": ("Salju turun", "Snowfall"), "room_observatory": ("Observatorium", "Observatory"),
+    "room_theatre": ("Teater", "Theatre"), "room_harbour": ("Pelabuhan", "Harbour"), "room_gallery": ("Galeri", "Gallery"),
+    "room": ("Ruang", "Room"), "room_hint": ("Setiap ruang punya siang dan malam.", "Every room has a day and a night."), "time_of_day": ("Waktu", "Time of day"),
+    "lamp": ("Warna lampu", "Lamp colour"), "lamp_hint": ("Geser untuk memilih warna Anda. Keterbacaannya dijaga otomatis.", "Slide to choose your own. Hush keeps it readable."), "lamp_reset": ("Warna ruang", "Room colour"),
+    "line_style": ("Bentuk garis", "Line style"), "line_hint": ("Sentuh garisnya.", "Touch a line."), "line_silk": ("Sutra", "Silk"), "line_thread": ("Benang", "Thread"), "line_bars": ("Batang", "Bars"), "line_dots": ("Titik", "Dots"),
+    "reader": ("Huruf catatan", "Notes typeface"), "reader_sans": ("Hush", "Hush"), "reader_serif": ("Sitka", "Sitka"), "reader_book": ("Georgia", "Georgia"), "reader_system": ("Sistem", "System"),
+    "text_size": ("Ukuran teks", "Text size"), "size_s": ("Kecil", "Small"), "size_m": ("Sedang", "Medium"), "size_l": ("Besar", "Large"),
+    "slim": ("Bilah samping ringkas", "Slim sidebar"), "calm": ("Kurangi gerakan", "Reduce motion"), "toggle_side": ("Lebar bilah samping", "Sidebar width"),
+    # command bar
+    "command": ("Cari, tanya, atau jalankan apa saja", "Search, ask or do anything"), "ask_this": ("Tanya Hush: {0}", "Ask Hush: {0}"), "actions": ("Tindakan", "Actions"), "meetings_found": ("Rapat", "Meetings"),
+    "go_room": ("Masuk ke {0}", "Move to {0}"), "go_day": ("Ganti ke siang", "Switch to day"), "go_night": ("Ganti ke malam", "Switch to night"), "minimize": ("Kecilkan", "Minimise"), "maximize": ("Perbesar", "Maximise"), "close": ("Tutup", "Close"),
+    # new in meetings
+    "mark": ("Tandai momen", "Mark this moment"), "marked": ("Momen", "Moment"), "show_panel": ("Panel samping", "Side panel"), "talk_share": ("Porsi bicara", "Share of talking"), "all_speakers": ("Semua", "Everyone"),
+    "covers": ("Sampul", "Covers"), "rows": ("Daftar", "List"), "again_title": ("Transkripsikan ulang", "Transcribe again"), "again_body": ("Transkrip dan catatan yang ada akan diganti.", "This replaces the current transcript and notes."),
+    "people_count": ("Jumlah pembicara", "Number of speakers"), "mixed": ("Campuran, berganti-ganti", "Mixed, people switch"), "find_option": ("Cari", "Find"), "edit_line": ("Perbaiki teks", "Correct the text"),
+    "scope_all": ("Semua rapat", "All meetings"), "everyone": ("Semua orang", "Everyone"), "new_style": ("Gaya baru", "New style"), "style_name": ("Nama gaya", "Style name"),
+    "style_body": ("Tulis bagian apa saja yang Anda mau dan seberapa rinci.", "Say which sections you want and how detailed they should be."), "allow_changes": ("Izinkan asisten mengubah", "Let assistants make changes"),
+    "allow_hint": ("Hanya judul, folder, dan catatan Anda sendiri. Salin ulang konfigurasi setelah mengubah ini.", "Only titles, folders and your own notes. Copy the configuration again after changing this."),
+    "version": ("Versi {0}", "Version {0}"), "check_update": ("Cek pembaruan", "Check for updates"), "update": ("Mengecek pembaruan", "Checked for updates"), "update_none": ("Hush {0} adalah versi terbaru.", "Hush {0} is the latest version."),
+    "update_new": ("Hush {0} tersedia di GitHub.", "Hush {0} is available on GitHub."), "network_down": ("Tidak bisa tersambung ke internet.", "Could not reach the internet."),
     # errors
     "e_no_source": ("Pilih mikrofon atau suara peserta untuk direkam.", "Choose a microphone or call audio to record."), "e_device": ("Perangkat audio tidak bisa dibuka. Periksa izin mikrofon atau pilih perangkat lain.", "The audio device could not be opened. Check microphone permission or choose another device."),
     "e_speech_model_missing": ("Unduh model transkripsi terlebih dahulu.", "Download a transcription model first."), "e_notes_model_missing": ("Unduh model catatan terlebih dahulu.", "Download a notes model first."),

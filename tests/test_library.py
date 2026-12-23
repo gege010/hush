@@ -102,3 +102,12 @@ class ExportTests(unittest.TestCase):
     def test_vtt_voices(self):
         rows = export.read_subtitles("WEBVTT\n\n1\n00:01.500 --> 00:03.000\n<v Ayu>Halo</v>\n")
         self.assertEqual((rows[0]["speaker"], rows[0]["text"], rows[0]["start"]), ("Ayu", "Halo", 1.5))
+
+    def test_web_page_is_self_contained_and_escaped(self):
+        path = Path(tempfile.mkdtemp()) / "a.html"
+        export.page(path, self.meeting | {"title": "<script>x</script>"}, parse_transcript(TALK), self.words)
+        text = path.read_text(encoding="utf-8")
+        self.assertNotIn("<script", text)
+        self.assertNotRegex(text, r"(src|href)=")
+        self.assertEqual(text.count("<ul>"), text.count("</ul>"))
+        self.assertIn("Transkrip", text)

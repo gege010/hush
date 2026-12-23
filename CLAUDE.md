@@ -21,7 +21,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 .venv/Scripts/python scripts/check_ai.py                       real model: notes and Ask
 .venv/Scripts/python scripts/check_speech.py FILE [final|live] real transcription and speakers
 .venv/Scripts/python scripts/check_recording.py FILE           real loopback recording, temporary files only
-.venv/Scripts/python scripts/screens.py OUT light id home meeting settings:2   screenshots with sample data
+.venv/Scripts/python scripts/screens.py OUT light id home meeting settings:2   screenshots with sample data (LOOK="room=theatre line=bars" for a look)
 .venv/Scripts/python scripts/icons.py                          rebuild icons from assets/hush.svg
 .venv/Scripts/python -m PyInstaller --noconfirm Hush.spec      build dist/Hush
 ```
@@ -39,12 +39,12 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 | `hush/meetings.py`, `detect.py`, `dictate.py`, `roster.py` | Calendar, call detection, dictation, participant names from `extension/` |
 | `hush/export.py`, `share.py` | DOCX, PDF, MD, SRT; webhook, CLI, MCP server |
 | `hush/strings.py` | Every word in the interface, both languages |
-| `hush/qml/` | Interface. Tokens live in `Theme.qml`; rules in `docs/DESIGN.md` |
+| `hush/qml/` | Interface. Tokens live in `Theme.qml`, color rooms in `rooms.js`; rules in `docs/DESIGN.md`. `Main.qml` draws the window frame, `Command.qml` the command bar, `QuietLine.qml` the line, `Print.qml` the voice print |
 
 ## Working here
 
 1. Read the module you are changing; keep code short and plain. Add a dependency only when the standard library cannot do it.
-2. A new string goes into `strings.py` in both languages. A new color or size goes into `Theme.qml`, not a component.
+2. A new string goes into `strings.py` in both languages. A new color goes into `rooms.js` or `Theme.qml`, not a component. Text sizes use `Theme.px(n)`.
 3. Changed behaviour gets a test. Changed interface gets a screenshot in light and dark that you actually look at.
 4. Run `scripts/check.py` before every commit. Touching prompts or the engine also needs `check_ai.py`; touching speech needs `check_speech.py`.
 5. A new schema step in `library.py` must upgrade old libraries and keep a backup.
@@ -55,6 +55,8 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - Windows loopback stops delivering while nothing plays; `Track.process` pads the gap so times stay right.
 - Whisper segment times stretch over skipped silence. Use word times.
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
+- The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
+- `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.
 - The library folder is still called `Hush Studio` so version 1 users keep their meetings.
 
 `docs/ROADMAP.md` lists what is next. `.arsip/` is the owner's private archive of version 1: ignored by git, never a source to import from.

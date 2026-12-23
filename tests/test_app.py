@@ -8,7 +8,7 @@ from unittest.mock import patch
 import wave
 
 import numpy as np
-from PySide6.QtCore import QUrl, qInstallMessageHandler
+from PySide6.QtCore import QMetaObject, QObject, QUrl, qInstallMessageHandler
 import PySide6.QtQuick
 
 from hush import audio, strings
@@ -112,6 +112,61 @@ class AppTests(unittest.TestCase):
         self.assertEqual([s["text"] for s in self.hush.meeting["segments"]], ["aman"])
         self.assertTrue(self.hush.meeting["stale"])
 
+    def test_own_styles_reach_the_model_and_can_be_removed(self):
+        self.hush.saveTemplate("", "Singkat", "Only three bullets")
+        key = self.hush.setting("template")
+        self.assertEqual([t["name"] for t in self.hush.templates if t["own"]], ["Singkat"])
+        uid = self.hush.lib.new("Gaya")
+        self.hush.lib.set_segments(uid, [{"start": 0, "end": 1, "speaker": "A", "text": "Setuju"}])
+        self.hush.engine = FakeEngine(ANSWER)
+        self.hush.writeNotes(uid)
+        self.wait(lambda: self.hush.lib.get(uid)["notes"])
+        self.idle()
+        self.assertIn("Style: Only three bullets", self.hush.engine.seen[0][0]["content"])
+        self.hush.removeTemplate(key)
+        self.assertEqual((self.hush.setting("template"), [t for t in self.hush.templates if t["own"]]), ("general", []))
+
+    def test_transcribe_again_with_other_choices(self):
+        uid = self.hush.lib.new("Ulang")
+        self.hush.set("auto_notes", False)
+        with patch("hush.speech.transcribe_meeting", return_value=[{"start": 0, "end": 1, "speaker": "A", "text": "Baru"}]) as run:
+            self.hush.transcribeWith(uid, "whisper-turbo", "*", 3)
+            self.wait(lambda: self.hush.lib.segments(uid))
+            self.idle()
+        self.hush.set("auto_notes", True)
+        self.assertEqual((run.call_args.args[1], run.call_args.args[3], run.call_args.args[6]), ("whisper-turbo", "*", 3))
+        self.assertEqual(len(self.hush.print(uid)), 40)
+        self.assertEqual(self.hush.print("missing"), [])
+
+    def test_languages_and_lookup(self):
+        rows = self.hush.languages
+        self.assertEqual((len(rows), rows[0]["id"], rows[1]["id"], rows[2]["id"]), (102, "", "*", "id"))
+        self.assertTrue(all(r["name"] for r in rows))
+        uid = self.hush.lib.new("Zebra unik")
+        self.assertEqual([r["id"] for r in self.hush.lookup("zebra")], [uid])
+
+    def test_looks_change_live(self):
+        for key, value in (("room", "theatre"), ("line", "bars"), ("hue", "200"), ("size", "l"), ("slim", True), ("reader", "book")):
+            self.hush.set(key, value)
+            self.app.processEvents()
+        self.assertEqual(self.hush.settings["room"], "theatre")
+        for key, value in (("room", "library"), ("line", "silk"), ("hue", ""), ("size", "m"), ("slim", False), ("reader", "sans")):
+            self.hush.set(key, value)
+
+    def test_every_dialog_has_a_panel_around_its_words(self):
+        seen = 0
+        for item in self.window.findChildren(QObject):
+            if item.metaObject().className().startswith("Dialogue"):
+                QMetaObject.invokeMethod(item, "open")
+                self.app.processEvents()
+                panel, words = item.property("background"), item.property("contentItem")
+                self.assertGreater(panel.height(), words.height(), item.property("title"))
+                self.assertGreater(words.height(), 60, item.property("title"))
+                QMetaObject.invokeMethod(item, "close")
+                seen += 1
+        self.app.processEvents()
+        self.assertGreaterEqual(seen, 9)
+
     def test_failure_is_explained(self):
         uid = self.hush.lib.new("Kosong")
         self.hush.writeNotes(uid)
@@ -123,15 +178,16 @@ class AppTests(unittest.TestCase):
         self.hush.lib.update(uid, notes=NOTES)
         self.hush.open(uid)
         folder = Path(tempfile.mkdtemp())
-        for suffix in ("docx", "pdf", "md", "srt"):
+        for suffix in ("docx", "pdf", "md", "srt", "html"):
             self.hush.exportTo(QUrl.fromLocalFile(str(folder / f"a.{suffix}")))
             self.assertTrue((folder / f"a.{suffix}").exists(), suffix)
 
     def test_z_every_page_renders_without_qml_errors(self):
         for language in ("en", "id"):
             self.hush.set("ui_language", language)
-            for look in ("dark", "light"):
+            for look, room in (("dark", "observatory"), ("light", "gallery"), ("light", "library")):
                 self.hush.set("appearance", look)
+                self.hush.set("room", room)
                 for page in ("home", "meetings", "tasks", "ask", "record", "settings", "setup", "meeting"):
                     self.window.setProperty("page", page)
                     for _ in range(3):
@@ -142,6 +198,10 @@ class AppTests(unittest.TestCase):
         import re
         root = Path(__file__).parent.parent / "hush"
         used = {k for p in (root / "qml").glob("*.qml") for k in re.findall(r"hush\.t\.(\w+)", p.read_text(encoding="utf-8"))}
+        qml = "".join(p.read_text(encoding="utf-8") for p in (root / "qml").glob("*.qml"))
+        rooms = json.loads(re.search(r"ROOMS = (\{.*\})", (root / "qml" / "rooms.js").read_text(encoding="utf-8"), re.S)[1])
+        used |= {"room_" + r for r in rooms} | {f"line_{x}" for x in ("silk", "thread", "bars", "dots")} | {f"size_{x}" for x in "sml"} | set(re.findall(r'"(reader_\w+)"', qml))
+        used |= {"reader_" + r for r in re.findall(r'\{ id: "(\w+)", face', qml)}
         used |= set(re.findall(r'_text\["(\w+)"\]', (root / "backend.py").read_text(encoding="utf-8")))
         self.assertEqual(used - set(strings.TEXT), set())
         for code in re.findall(r'ValueError\("(\w+)"\)', "".join(p.read_text(encoding="utf-8") for p in root.glob("*.py"))):

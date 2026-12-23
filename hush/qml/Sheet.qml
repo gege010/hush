@@ -4,6 +4,8 @@ import QtQuick.Templates as T
 // A small floating panel: menus and pickers.
 T.Popup {
     padding: 6
+    implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding          // templates do not size themselves
+    implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     margins: 10
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
     background: Rectangle {

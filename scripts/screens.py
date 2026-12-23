@@ -13,7 +13,7 @@ import numpy as np
 from hush import paths
 os.environ.setdefault("HUSH_MODELS", str(paths.models_dir()))
 os.environ["HUSH_HOME"] = home
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QMetaObject, QTimer, Q_ARG
 import PySide6.QtQuick  # so the window is wrapped as a QQuickWindow
 import traceback
 sys.excepthook = lambda *e: (traceback.print_exception(*e), os._exit(1))
@@ -23,13 +23,17 @@ from sample import NOTES, TALK
 
 out.mkdir(parents=True, exist_ok=True)
 lib = library.Library(paths.library_dir())
-lib.new("Riset pengguna kota" if language == "id" else "City user research", "Zoom")
-lib.new("Ide kampanye musim hujan" if language == "id" else "Rainy season campaign", "", folder="Marketing")
+for title, place, talk in (("Riset pengguna kota" if language == "id" else "City user research", "Zoom", 5), ("Ide kampanye musim hujan" if language == "id" else "Rainy season campaign", "", 3), ("Wawancara desainer" if language == "id" else "Designer interview", "Microsoft Teams", 2)):
+    other = lib.new(title, place, folder="Marketing" if talk == 3 else "")
+    part = [r | {"speaker": "ABCDE"[i % talk]} for i, r in enumerate(library.parse_transcript(TALK))][talk:]
+    lib.set_segments(other, part)
+    lib.update(other, duration=158)
+0 and lib.new("Riset pengguna kota" if language == "id" else "City user research", "Zoom")
 uid = lib.new("Peluncuran aplikasi Kebun", "Google Meet", folder="Kebun")
 rows = library.parse_transcript(TALK)
 rows[-1]["end"] = 158
 lib.set_segments(uid, rows)
-lib.update(uid, notes=NOTES, duration=160, jottings="Tanya Sari soal survei harga")
+lib.update(uid, notes=NOTES, duration=160, jottings="[01:20] Tanya Sari soal survei harga")
 lib.set_tasks(uid, notes.tasks_from(NOTES))
 lib.remember(uid, "Kapan aplikasinya diluncurkan?", "Tanggal 15 Januari, dengan sinkronisasi offline sebagai versi beta [1].", '[{"meeting":"%s","start":58,"title":"Peluncuran aplikasi Kebun","label":"00:58"}]' % uid)
 noise = np.random.default_rng(4)
@@ -45,6 +49,8 @@ app, engine, hush = build(background=False)
 hush.set("ui_language", language)
 hush.set("appearance", look)
 hush.set("setup_seen", True)
+for pair in os.environ.get("LOOK", "").split():          # LOOK="room=theatre line=bars"
+    hush.set(*pair.split("="))
 window = engine.rootObjects()[0]
 steps = []
 for page in pages:
@@ -76,7 +82,12 @@ for page in pages:
             if hush.rec:
                 hush.rec = hush.live = None
                 hush.recordingChanged.emit()
+            if name == "command":
+                from PySide6.QtQuick import QQuickItem
+                from PySide6.QtCore import QObject
+                return QMetaObject.invokeMethod(next(o for o in window.findChildren(QObject) if o.metaObject().className().startswith("Command")), "open")
             window.setProperty("page", name)
+            if name == "home": view = next(i for i in window.findChildren(PySide6.QtQuick.QQuickItem) if i.metaObject().className().startswith("QuietLine") and i.width() > 700); QTimer.singleShot(250, lambda: [QMetaObject.invokeMethod(view, "pluck", Q_ARG("QVariant", x), Q_ARG("QVariant", p)) for x, p in ((340, .5), (620, -.5), (820, .4))])
             if name == "ask": hush.setScope("*")
             if name == "settings":
                 from PySide6.QtQuick import QQuickItem

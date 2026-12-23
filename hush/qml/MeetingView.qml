@@ -14,8 +14,16 @@ Item {
     property bool playing: false
     property real speed: 1
     property string openId: ""
+    property string only: ""            // show one speaker
+    property bool aside: true
+    property real cut: 0.57
+    readonly property var shares: {
+        const g = m.segments || [], sum = {}; let all = 0
+        for (const s of g) { if (!s.speaker) continue; const d = Math.max(0.5, s.end - s.start); sum[s.speaker] = (sum[s.speaker] || 0) + d; all += d }
+        return (m.speakers || []).map((n, i) => ({ name: n, voice: i, part: all ? sum[n] / all : 0 }))
+    }
     signal gone()
-    onMChanged: if (m.id !== openId) { openId = m.id || ""; stop(); position = 0; editing = false; title.text = m.raw_title || ""; if (!m.id) gone() } else if (!title.activeFocus) title.text = m.raw_title || ""
+    onMChanged: if (m.id !== openId) { openId = m.id || ""; stop(); position = 0; editing = false; only = ""; title.text = m.raw_title || ""; if (!m.id) gone() } else if (!title.activeFocus) title.text = m.raw_title || ""
     onPanelChanged: if (panel === 1) hush.setScope("")
 
     // Both tracks play together, so nothing has to be mixed to disk.
@@ -33,33 +41,34 @@ Item {
 
     TextInput {
         id: title
-        x: 48; y: 30; width: parent.width - 330; clip: true
+        x: 48; y: 26; width: parent.width - 360; clip: true
         color: Theme.ink; selectionColor: Theme.glow; selectedTextColor: Theme.ink; selectByMouse: true
-        font { family: Theme.family; pixelSize: 28; weight: Font.Medium; letterSpacing: -0.5 }
+        font { family: Theme.family; pixelSize: Theme.heading; weight: Font.Medium; letterSpacing: -0.5 }
         Accessible.name: hush.t.rename
         onEditingFinished: hush.setTitle(v.m.id, text)
     }
     Row {
-        x: 48; y: 70; spacing: 16
+        x: 48; y: 68; spacing: 16
         Label { text: (v.m.day || "") + "  " + (v.m.time || ""); color: Theme.soft }
         Label { visible: !!text; text: v.m.length || ""; color: Theme.soft }
         Label { visible: !!text; text: v.m.platform || ""; color: Theme.soft }
         Label { visible: !!text; text: v.m.folder || ""; color: Theme.lamp }
     }
     Row {
-        anchors { right: parent.right; rightMargin: 34; top: parent.top; topMargin: 32 }
+        anchors { right: parent.right; rightMargin: 34; top: parent.top; topMargin: 28 }
         spacing: 2
         Btn { visible: v.editing; text: hush.t.done; kind: "filled"; onClicked: { hush.setNotes(v.m.id, editor.text); v.editing = false } }
         Btn { visible: !v.editing && !!v.m.notes && !v.writing; icon_: "copy"; tip: hush.t.copy; onClicked: hush.copy(v.m.notes) }
         Btn { visible: !v.editing && !v.writing; icon_: "edit"; tip: hush.t.edit; onClicked: { editor.text = v.m.notes; v.editing = true; editor.edit.forceActiveFocus() } }
         Btn { icon_: "export"; tip: hush.t.export; onClicked: save.open() }
+        Btn { icon_: "side"; tip: hush.t.show_panel; checked: v.aside; rotation: 180; onClicked: v.aside = !v.aside }
         Btn { id: more; icon_: "more"; tip: hush.t.more; onClicked: menu.opened ? menu.close() : menu.open()
             Sheet {
                 id: menu
                 x: more.width - width; y: more.height + 6; width: 250
                 contentItem: Column {
                     MenuRow { width: 238; icon_: "edit"; text: v.m.notes ? hush.t.rewrite_notes : hush.t.write_notes; enabled: !v.m.busy; onClicked: { menu.close(); hush.writeNotes(v.m.id) } }
-                    MenuRow { width: 238; visible: !!v.m.has_audio; icon_: "mic"; text: v.m.segments && v.m.segments.length ? hush.t.transcribe_again : hush.t.transcribe; enabled: !v.m.busy; onClicked: { menu.close(); hush.transcribe(v.m.id) } }
+                    MenuRow { width: 238; visible: !!v.m.has_audio; icon_: "mic"; text: v.m.segments && v.m.segments.length ? hush.t.transcribe_again : hush.t.transcribe; enabled: !v.m.busy; onClicked: { menu.close(); v.m.segments && v.m.segments.length ? again.open() : hush.transcribe(v.m.id) } }
                     MenuRow { width: 238; icon_: "folder"; text: hush.t.move_to; onClicked: { menu.close(); folder.open() } }
                     MenuRow { width: 238; visible: !!v.m.has_audio; icon_: "file"; text: hush.t.show_files; onClicked: { menu.close(); hush.showFiles(v.m.id) } }
                     MenuRow { width: 238; icon_: "trash"; danger: true; text: hush.t.delete; enabled: !v.m.busy; onClicked: { menu.close(); remove.open() } }
@@ -73,18 +82,34 @@ Item {
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: 104; leftMargin: 48; rightMargin: 48 }
         height: visible ? 64 : 0
         Btn { id: playBtn; width: 44; height: 44; kind: "soft"; icon_: v.playing ? "pause" : "play"; tip: v.playing ? hush.t.pause : hush.t.play; anchors.verticalCenter: parent.verticalCenter; onClicked: v.playing ? v.pause() : v.play() }
-        TimeLine { anchors { left: playBtn.right; right: rate.left; leftMargin: 16; rightMargin: 14; verticalCenter: parent.verticalCenter } peaks: v.m.peaks || []; segments: v.m.segments || []; quiet: v.m.quiet || []; duration: v.m.duration || 0; position: v.position; onSought: s => v.seek(s) }
+        TimeLine { anchors { left: playBtn.right; right: rate.left; leftMargin: 16; rightMargin: 14; verticalCenter: parent.verticalCenter } peaks: v.m.peaks || []; segments: v.m.segments || []; quiet: v.m.quiet || []; duration: v.m.duration || 0; position: v.position; marks: v.m.marks || []; only: v.only; onSought: s => v.seek(s) }
         Btn { id: rate; width: 52; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: v.speed + "×"; onClicked: v.speed = v.speed === 1 ? 1.5 : v.speed === 1.5 ? 2 : 1 }
+    }
+    // Who spoke, and how much. Press a name to follow one voice.
+    Row {
+        id: cast
+        visible: v.shares.length > 1
+        x: strip.visible ? 104 : 42; y: strip.visible ? 170 : 100; spacing: 2; height: visible ? 34 : 0; z: 2
+        Repeater {
+            model: v.shares
+            Btn {
+                implicitHeight: 30; checked: v.only === modelData.name; tip: hush.t.talk_share
+                opacity: !v.only || v.only === modelData.name ? 1 : 0.45
+                text: modelData.name + "  " + Math.round(modelData.part * 100) + "%"; tone: Theme.voice(modelData.voice)
+                onClicked: v.only = v.only === modelData.name ? "" : modelData.name
+            }
+        }
     }
     Item {
         id: split
-        anchors { fill: parent; topMargin: strip.visible ? 182 : 112 }
-        readonly property int half: Math.round(width * 0.57)
+        z: -1
+        anchors { fill: parent; topMargin: (strip.visible ? 178 : 112) + (cast.visible ? 34 : 0) }
+        readonly property int half: v.aside ? Math.round(width * v.cut) : width
         // Notes -----------------------------------------------------------
         Flickable {
             id: page
             visible: !v.editing
-            x: 48; width: split.half - 72; height: parent.height
+            x: v.aside ? 48 : Math.max(48, (parent.width - 760) / 2); width: Math.min(760, split.half - 72); height: parent.height
             contentHeight: body.height + 40; clip: true
             boundsBehavior: Flickable.StopAtBounds
             T.ScrollBar.vertical: Bar {}
@@ -103,23 +128,23 @@ Item {
                     width: parent.width; spacing: 12; bottomPadding: 18
                     Row {
                         spacing: 12
-                        Label { text: v.working ? hush.work.label : hush.t.s_waiting; font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.lamp; anchors.verticalCenter: parent.verticalCenter }
+                        Label { text: v.working ? hush.work.label : hush.t.s_waiting; font.pixelSize: Theme.px(17); font.weight: Font.DemiBold; color: Theme.lamp; anchors.verticalCenter: parent.verticalCenter }
                         Label { visible: v.working && hush.work.progress > 0.01; text: Math.round(hush.work.progress * 100) + "%"; color: Theme.soft; anchors.verticalCenter: parent.verticalCenter }
                         Btn { visible: v.working; text: hush.t.stop; onClicked: hush.stopWork() }
                     }
                     Rectangle { visible: v.working && hush.work.progress > 0; width: parent.width; height: 2; radius: 1; color: Theme.rule; Rectangle { width: parent.width * hush.work.progress; height: 2; radius: 1; color: Theme.lamp; Behavior on width { NumberAnimation { duration: Theme.still ? 0 : 300 } } } }
-                    Label { visible: v.writing; width: parent.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: v.writing ? hush.work.preview : ""; font.pixelSize: Theme.reading; lineHeight: 1.4 }
+                    Label { visible: v.writing; width: parent.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: v.writing ? hush.work.preview : ""; font.family: Theme.readingFamily; font.pixelSize: Theme.px(16); lineHeight: 1.4 }
                 }
                 Column {
                     visible: !v.m.notes && !v.m.busy
                     width: parent.width; spacing: 10; topPadding: 8
-                    Label { text: hush.t.empty_notes; font.pixelSize: 17; font.weight: Font.DemiBold }
+                    Label { text: hush.t.empty_notes; font.pixelSize: Theme.px(17); font.weight: Font.DemiBold }
                     Label { width: Math.min(420, parent.width); text: hush.t.empty_notes_body; wrapMode: Text.Wrap; color: Theme.soft; lineHeight: 1.35 }
                     Row {
                         topPadding: 8; spacing: 6
                         Btn { visible: !!v.m.segments && v.m.segments.length > 0; text: hush.t.write_notes; kind: "filled"; onClicked: hush.writeNotes(v.m.id) }
                         Btn { visible: !!v.m.has_audio && (!v.m.segments || !v.m.segments.length); text: hush.t.transcribe; kind: "filled"; onClicked: hush.transcribe(v.m.id) }
-                        Pick { bare: true; options: hush.templates; value: hush.settings.template; onPicked: id => { hush.set("template", id); if (id === "custom") style.open() } }
+                        Pick { bare: true; options: hush.templates; value: hush.settings.template; onPicked: id => hush.set("template", id) }
                     }
                 }
                 Repeater {
@@ -139,7 +164,8 @@ Item {
                             width: parent.width - x
                             text: modelData.text.replace(/MUTED/g, String(Theme.lamp))
                             textFormat: Text.RichText; wrapMode: Text.Wrap
-                            font.pixelSize: block.head ? 18 : index === 0 && modelData.kind === "p" ? 17 : Theme.reading
+                            font.family: Theme.readingFamily
+                            font.pixelSize: block.head ? Theme.px(19) : index === 0 && modelData.kind === "p" ? Theme.px(18) : Theme.px(16)
                             font.weight: block.head ? Font.DemiBold : Font.Normal
                             lineHeight: block.head ? 1.1 : 1.4
                             color: modelData.done ? Theme.soft : Theme.ink
@@ -151,15 +177,23 @@ Item {
                 Column {
                     visible: !!v.m.jottings
                     width: parent.width; topPadding: 28; spacing: 8
-                    Label { text: hush.t.my_notes; font.pixelSize: 18; font.weight: Font.DemiBold }
-                    Label { text: v.m.jottings || ""; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.4; color: Theme.soft }
+                    Label { text: hush.t.my_notes; font.pixelSize: Theme.px(18); font.weight: Font.DemiBold }
+                    Label { id: own; text: (v.m.jot_html || "").replace(/MUTED/g, String(Theme.lamp)); textFormat: Text.RichText; width: parent.width; wrapMode: Text.Wrap; font.family: Theme.readingFamily; font.pixelSize: Theme.px(16); lineHeight: 1.4; color: Theme.soft
+                        onLinkActivated: l => { v.panel = 0; v.seek(parseFloat(l.split(":")[1])); v.play() }
+                        HoverHandler { cursorShape: own.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor } }
                 }
             }
         }
         Area { id: editor; visible: v.editing; x: 48; width: split.half - 72; height: parent.height - 24 }
         // Transcript, Ask, People --------------------------------------------
-        Rectangle { x: split.half; width: 1; height: parent.height; color: Theme.rule }
+        Rectangle {
+            visible: v.aside
+            x: split.half; width: 1; height: parent.height; color: grip.containsMouse || grip.pressed ? Theme.lamp : Theme.rule
+            MouseArea { id: grip; z: 9; anchors { fill: parent; leftMargin: -5; rightMargin: -5 } hoverEnabled: true; cursorShape: Qt.SplitHCursor
+                onPositionChanged: e => { if (pressed) v.cut = Math.max(0.36, Math.min(0.7, mapToItem(split, e.x, 0).x / split.width)) } }
+        }
         Item {
+            visible: v.aside
             x: split.half + 1; width: parent.width - x; height: parent.height
             Tabs { id: tabs; x: 24; names: [hush.t.transcript, hush.t.ask, hush.t.people]; current: v.panel; onPicked: i => v.panel = i }
             ListView {
@@ -176,16 +210,22 @@ Item {
                     width: ListView.view.width - 10
                     height: words2.y + words2.implicitHeight + 9
                     radius: 10
+                    opacity: !v.only || modelData.speaker === v.only ? 1 : 0.28
                     readonly property bool opens: index === 0 || v.m.segments[index - 1].speaker !== modelData.speaker
                     color: v.spokenLine === index ? Theme.glow : over.hovered ? Qt.alpha(Theme.ink, 0.04) : "transparent"
-                    Label { id: name; visible: line.opens && !!modelData.speaker; x: 12; y: 9; text: modelData.speaker; color: Theme.voice(modelData.voice); font.weight: Font.DemiBold; font.pixelSize: 13
+                    Label { id: name; visible: line.opens && !!modelData.speaker; x: 12; y: 9; text: modelData.speaker; color: Theme.voice(modelData.voice); font.weight: Font.DemiBold; font.pixelSize: Theme.px(13)
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: { rename.old = modelData.speaker; newName.text = modelData.speaker; rename.open() } } }
-                    Label { x: 12; y: words2.y + 2; text: modelData.clock; color: Theme.soft; font.pixelSize: 12 }
-                    Label { id: words2; x: 58; y: name.visible ? 28 : 7; width: parent.width - x - 34; text: modelData.text; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.35 }
+                    Label { x: 12; y: words2.y + 2; text: modelData.clock; color: Theme.soft; font.pixelSize: Theme.px(12) }
+                    Label { id: words2; x: 58; y: name.visible ? 28 : 7; width: parent.width - x - 14; text: modelData.text; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.35 }
                     HoverHandler { id: over }
                     TapHandler { onTapped: { v.seek(modelData.start); if (v.m.has_audio) v.play() } }
-                    Btn { visible: over.hovered || hovered || visualFocus; anchors { right: parent.right; rightMargin: 4; top: parent.top; topMargin: words2.y - 3 } implicitHeight: 28; implicitWidth: 28; icon_: "hush"; tip: hush.t.hush_line; onClicked: { erase.a = modelData.start; erase.b = modelData.end; erase.open() } }
+                    Rectangle {
+                        visible: over.hovered; anchors { right: parent.right; rightMargin: 4; top: parent.top; topMargin: 2 } width: 64; height: 30; radius: 15; color: Theme.lift; border.color: Theme.rule
+                        Row { anchors.centerIn: parent
+                            Btn { implicitHeight: 28; implicitWidth: 30; icon_: "edit"; tip: hush.t.edit_line; onClicked: { fix.segment = modelData.id; fixText.text = modelData.text; fix.open() } }
+                            Btn { implicitHeight: 28; implicitWidth: 30; icon_: "hush"; tip: hush.t.hush_line; onClicked: { erase.a = modelData.start; erase.b = modelData.end; erase.open() } } }
+                    }
                 }
                 Label { visible: !lines.count; x: 12; y: 10; text: v.m.busy ? (hush.t.s_transcribing + "…") : hush.t.empty_transcript_view; color: Theme.soft }
             }
@@ -194,7 +234,18 @@ Item {
                 visible: v.panel === 2
                 anchors { fill: parent; topMargin: 56; leftMargin: 24; rightMargin: 24 }
                 spacing: 12
-                Repeater { model: v.m.people || []; Label { text: modelData; font.pixelSize: Theme.reading } }
+                Repeater {
+                    model: v.shares
+                    Item {
+                        width: parent.width; height: 44
+                        Label { text: modelData.name; font.pixelSize: Theme.reading; font.weight: Font.DemiBold; width: parent.width - 60 }
+                        Label { anchors.right: parent.right; text: Math.round(modelData.part * 100) + "%"; color: Theme.soft }
+                        Rectangle { y: 27; width: parent.width; height: 4; radius: 2; color: Theme.rule; Rectangle { width: parent.width * modelData.part; height: 4; radius: 2; color: Theme.voice(modelData.voice) } }
+                        TapHandler { onTapped: { rename.old = modelData.name; newName.text = modelData.name; rename.open() } }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    }
+                }
+                Repeater { model: (v.m.people || []).filter(p => (v.m.speakers || []).indexOf(p) < 0); Label { text: modelData; font.pixelSize: Theme.reading } }
                 Label { text: hush.t.people_hint; width: parent.width; wrapMode: Text.Wrap; color: Theme.soft; lineHeight: 1.35 }
                 Btn { text: hush.pairing.uid === v.m.id ? hush.t.disconnect : hush.t.connect_tab; icon_: "link"; kind: "soft"; onClicked: hush.pairing.uid === v.m.id ? hush.unpair() : pair.open() }
                 PairCode { visible: hush.pairing.uid === v.m.id && !!v.m.id; width: parent.width }
@@ -204,7 +255,7 @@ Item {
     FileDialog {
         id: save
         fileMode: FileDialog.SaveFile
-        nameFilters: ["Word (*.docx)", "PDF (*.pdf)", "Markdown (*.md)", "SRT (*.srt)"]
+        nameFilters: ["Word (*.docx)", "PDF (*.pdf)", "Markdown (*.md)", "HTML (*.html)", "SRT (*.srt)"]
         onAccepted: hush.exportTo(selectedFile)
     }
     Dialogue { id: remove; title: hush.t.delete_title; body: hush.t.delete_body; confirm: hush.t.delete; danger: true; onConfirmed: { v.stop(); hush.remove(v.m.id) } }
@@ -226,9 +277,21 @@ Item {
         Flow { width: parent.width; spacing: 6; Repeater { model: hush.folders; Btn { text: modelData; kind: "soft"; onClicked: folderName.text = modelData } } Btn { text: hush.t.no_folder; onClicked: folderName.text = "" } }
     }
     Dialogue {
-        id: style
-        title: hush.t.custom_style; onConfirmed: hush.set("custom_style", styleText.text); onOpened: { styleText.text = hush.settings.custom_style; styleText.forceActiveFocus() }
-        Field { id: styleText; width: parent.width }
+        id: fix; property int segment
+        title: hush.t.edit_line; canConfirm: fixText.text.trim() !== ""
+        onOpened: fixText.edit.forceActiveFocus()
+        onConfirmed: hush.editSegment(segment, fixText.text)
+        Rectangle { width: parent.width; height: 130; radius: 10; color: Theme.lift; border.color: Theme.rule; Area { id: fixText; anchors { fill: parent; margins: 12 } } }
+    }
+    Dialogue {
+        id: again
+        property string model; property string language; property string people: "0"
+        title: hush.t.again_title; body: hush.t.again_body; confirm: hush.t.transcribe
+        onOpened: { const used = hush.models.filter(m => m.kind === "speech" && m.used); model = used.length ? used[0].id : ""; language = hush.settings.language; people = "0" }
+        onConfirmed: hush.transcribeWith(v.m.id, model, language, parseInt(people))
+        SetRow { text: hush.t.speech_model; Pick { value: again.model; options: hush.models.filter(m => m.kind === "speech" && m.installed).map(m => ({ id: m.id, name: m.name })); onPicked: id => again.model = id } }
+        SetRow { text: hush.t.spoken_language; Pick { value: again.language; options: hush.languages; onPicked: id => again.language = id } }
+        SetRow { text: hush.t.people_count; Pick { value: again.people; options: [{ id: "0", name: hush.t.auto_detect }].concat([1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ id: String(n), name: String(n) }))); onPicked: id => again.people = id } }
     }
     Dialogue {
         id: pair

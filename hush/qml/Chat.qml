@@ -26,7 +26,7 @@ Item {
             spacing: 8
             readonly property var sources: modelData.sources
             function go(i) { const s = sources[i]; if (s) hush.openAt(s.meeting, s.start) }
-            Label { width: parent.width; text: modelData.question; wrapMode: Text.Wrap; font.pixelSize: 17; font.weight: Font.DemiBold; lineHeight: 1.2 }
+            Label { width: parent.width; text: modelData.question; wrapMode: Text.Wrap; font.pixelSize: Theme.px(17); font.weight: Font.DemiBold; lineHeight: 1.2 }
             Label {
                 width: parent.width; text: modelData.answer.replace(/MUTED/g, String(Theme.lamp)) || hush.t.s_answering
                 visible: text !== ""; textFormat: Text.RichText; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.45; color: modelData.answer ? Theme.ink : Theme.soft
@@ -39,7 +39,7 @@ Item {
                     model: entry.sources
                     Rectangle {
                         width: Math.min(entry.width, chip.implicitWidth + 24); height: 30; radius: 15; color: over.hovered ? Theme.glow : Qt.alpha(Theme.ink, 0.05)
-                        Label { id: chip; x: 12; width: parent.width - 24; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: 13; text: (index + 1) + "   " + modelData.title + (modelData.label ? "  " + modelData.label : "") }
+                        Label { id: chip; x: 12; width: parent.width - 24; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.px(13); text: (index + 1) + "   " + modelData.title + (modelData.label ? "  " + modelData.label : "") }
                         HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
                         TapHandler { onTapped: entry.go(index) }
                     }

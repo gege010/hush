@@ -8,7 +8,8 @@ T.Button {
     property string icon_: ""
     property string tip: ""
     property bool big: false
-    readonly property color fg: kind === "filled" ? Theme.lampInk : kind === "danger" ? "#ffffff" : kind === "soft" ? Theme.lamp : Theme.ink
+    property color tone: Theme.ink
+    readonly property color fg: kind === "filled" ? Theme.lampInk : kind === "danger" ? "#ffffff" : kind === "soft" ? Theme.lamp : tone
     implicitHeight: big ? 46 : 34
     implicitWidth: Math.max(implicitHeight, row.implicitWidth + (text ? (big ? 40 : 26) : 16))
     opacity: enabled ? 1 : 0.45
@@ -18,7 +19,7 @@ T.Button {
     Keys.onReturnPressed: clicked()
     background: Rectangle {
         radius: height / 2
-        color: b.kind === "filled" ? Theme.lamp : b.kind === "danger" ? "#b3321c" : b.kind === "soft" ? Theme.glow
+        color: b.kind === "filled" ? Theme.lamp : b.kind === "danger" ? Theme.danger : b.kind === "soft" ? Theme.glow
              : b.hovered || b.checked ? Qt.alpha(Theme.ink, 0.07) : "transparent"
         border.width: b.visualFocus ? 2 : 0
         border.color: b.kind === "filled" ? Theme.ink : Theme.lamp
@@ -30,7 +31,7 @@ T.Button {
             anchors.centerIn: parent
             spacing: 8
             Icon { visible: b.icon_ !== ""; name: b.icon_; tint: b.fg; size: b.big ? 20 : 17; anchors.verticalCenter: parent.verticalCenter }
-            Label { visible: b.text !== ""; text: b.text; color: b.fg; font.pixelSize: b.big ? 16 : 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Label { visible: b.text !== ""; text: b.text; color: b.fg; font.pixelSize: Theme.px(b.big ? 16 : 14); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         }
     }
     scale: down ? 0.98 : 1
