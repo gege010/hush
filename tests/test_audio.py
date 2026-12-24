@@ -7,7 +7,7 @@ import wave
 
 import numpy as np
 
-from hush import audio, speech
+from hush import audio, speech, voices
 
 
 def read(path):
@@ -27,7 +27,7 @@ class AudioTests(unittest.TestCase):
         return rec
 
     def push(self, rec, at, length=0.5, value=8000):
-        self.track.process(np.full(int(48000 * length) * 2, value, "<i2").tobytes(), rec.began + at)
+        self.track.process(self.track.source, np.full(int(48000 * length) * 2, value, "<i2").tobytes(), rec.began + at)
 
     def test_silent_gaps_keep_the_clock(self):
         rec = self.recorder()
@@ -52,6 +52,67 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(int(data[int(audio.RATE * 0.6):int(audio.RATE * 0.9)].max()), 0)
         self.assertGreater(int(data[int(audio.RATE * 1.2)]), 7000)
         self.assertEqual(heard[1], 0)
+
+    def test_sound_still_on_its_way_when_going_back_on_the_record_is_silent(self):
+        rec = self.recorder()
+        rec.began = time.monotonic() - 1
+        rec.go_off_record(True)
+        source, arrived = self.track.source, rec.began + 0.5
+        rec.go_off_record(False)
+        self.track.process(source, np.full(48000, 8000, "<i2").tobytes(), arrived)          # said while off, written after
+        self.track.wav.close()
+        self.assertEqual(int(np.abs(read(self.folder / "call.wav")).max()), 0)
+
+    def test_another_headset_keeps_the_clock_and_the_pitch(self):
+        rec = self.recorder()
+        rec.began, rec.api = time.monotonic() - 5, None
+        opened = []
+
+        def plug(index, label=audio.CALL):
+            opened.append(index)
+            rec.streams[label] = type("S", (), {"close": lambda s: None})()
+            rec._track(label, 44100, 1)
+        self.push(rec, 1.0)
+        with patch("hush.audio.rescan"), patch.object(rec, "_open_input", plug), patch.object(rec, "_open_loopback", plug):
+            self.assertTrue(rec.switch(lambda: (None, 7)))
+            self.assertFalse(rec.switch(lambda: (None, None)))
+        tone = (np.sin(np.arange(44100) * 2 * np.pi * 440 / 44100) * 9000).astype("<i2")
+        self.track.process(self.track.source, tone.tobytes(), rec.began + 4)
+        self.track.wav.close()
+        data = read(self.folder / "call.wav")
+        self.assertEqual(opened, [7])
+        self.assertAlmostEqual(len(data) / audio.RATE, 4, delta=0.1)
+        spectrum = np.abs(np.fft.rfft(data[-8000:]))
+        self.assertAlmostEqual(int(np.argmax(spectrum)) * 2, 440, delta=4)
+
+    def test_long_recordings_are_read_in_parts_cut_at_silence(self):
+        wav = audio.WavFile(self.folder / "mic.wav")
+        block = np.full(audio.RATE * 60, 900, "<i2")
+        for minute in range(25):
+            wav.write(block)
+        wav.silence(575, 577)
+        wav.close()
+        samples = audio.sound(self.folder / "mic.wav")
+        parts = list(audio.pieces(samples))
+        self.assertIsInstance(samples, np.memmap)
+        self.assertEqual((parts[0][0], parts[-1][1], len(parts)), (0, len(samples), 3))
+        self.assertTrue(all(a[1] == b[0] for a, b in zip(parts, parts[1:])))
+        self.assertTrue(575 <= parts[0][1] / audio.RATE <= 577)
+        calls = []
+
+        def fake(part, model, language, vocabulary, words, report, cancelled, usual):
+            calls.append(usual)
+            report(1.0)
+            return [{"start": 1.0, "end": 2.0, "text": "x", "words": [(1.0, 2.0, "x")]}], "id"
+        with patch("hush.speech.transcribe", fake):
+            rows = speech.transcribe_long(samples, "m", "", "", lambda f: None, lambda: False)
+        self.assertEqual(calls, ["", "id", "id"])
+        self.assertEqual([round(r["words"][0][0] - 1, 3) for r in rows], [round(p[0] / audio.RATE, 3) for p in parts])
+
+    def test_a_remembered_voice_needs_a_clear_match(self):
+        known = {"Rani": [1.0, 0.0, 0.0], "Dimas": [0.0, 1.0, 0.0]}
+        prints = {"P 1": [0.9, 0.1, 0.42], "P 2": [0.62, 0.6, 0.5], "P 3": None, "P 4": [0.8, 0.0, 0.6]}
+        self.assertEqual(voices.recognise(prints, known), {"P 1": "Rani"})
 
     def test_hush_back_erases_what_was_written_and_what_is_in_flight(self):
         rec = self.recorder()

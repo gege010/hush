@@ -10,7 +10,7 @@ import types
 import numpy as np
 
 from . import catalog
-from .audio import CALL, MIC, RATE, decode, track_kind, tracks
+from .audio import CALL, MIC, RATE, floats, pieces, sound, track_kind, tracks
 
 _lock = threading.Lock()
 _loaded = {}
@@ -64,15 +64,16 @@ def unload():
         gc.collect()
 
 
-def suited(model_id, language, samples=None):
-    """(model, language) that can really do the job. Parakeet knows 25 languages, so others go to Whisper."""
+def suited(model_id, language, samples=None, usual=""):
+    """(model, language) that can really do the job. Parakeet knows 25 languages, so others go to Whisper.
+    usual is the language heard so far: it stays unless another one is clearly spoken now."""
+    others = [m for m in available() if m != PARAKEET]
+    if not language and samples is not None and (usual or model_id == PARAKEET) and (model_id != PARAKEET or others):
+        with _lock:
+            found, sure, _ = _model(others[0] if model_id == PARAKEET else model_id).detect_language(samples[:RATE * 60], vad_filter=True)
+        language = found if sure > (0.8 if usual else 0.5) else usual
     if model_id != PARAKEET:
         return model_id, language
-    others = [m for m in available() if m != PARAKEET]
-    if not language and others and samples is not None:
-        with _lock:
-            found, sure, _ = _model(others[0]).detect_language(samples[:RATE * 60], vad_filter=True)
-        language = found if sure > 0.5 else ""
     if not language or language in PARAKEET_KNOWS:
         return model_id, language
     if others:
@@ -117,12 +118,12 @@ la lb ln lo lt lv mg mi mk ml mn mr ms mt my ne nl nn no oc pa pl ps pt ro ru sa
 MIXED = "*"          # people switch languages during the meeting
 
 
-def transcribe(samples, model_id, language="", vocabulary="", words=False, report=None, cancelled=lambda: False):
+def transcribe(samples, model_id, language="", vocabulary="", words=False, report=None, cancelled=lambda: False, usual=""):
     """Returns (segments, language). Each segment has start, end, text and, on request, words."""
     if not catalog.installed(model_id or ""):
         raise ValueError("speech_model_missing")
     total, rows = len(samples) / RATE, []
-    model_id, language = suited(model_id, language, samples)
+    model_id, language = suited(model_id, language, samples, usual)
     if model_id == PARAKEET:
         with _lock:
             return _parakeet(samples, report, cancelled), language
@@ -159,9 +160,22 @@ def without_echo(mic, call):
     return kept
 
 
-def transcribe_meeting(folder, model_id, names, language="", vocabulary="", diarize=True, people=0,
+def transcribe_long(samples, model_id, language, vocabulary, report, cancelled):
+    """A whole recording in parts of about ten minutes. Hours of sound then need no more memory than minutes, and a
+    meeting that moves to another language is followed."""
+    rows, usual = [], ""
+    for first, last in pieces(samples):
+        found, spoken = transcribe(floats(samples[first:last]), model_id, language, vocabulary, True,
+                                   lambda f: report((first + f * (last - first)) / len(samples)), cancelled, usual)
+        usual, shift = spoken if spoken not in ("", MIXED) else usual, first / RATE
+        rows += [r | {"start": r["start"] + shift, "end": r["end"] + shift, "words": [(a + shift, b + shift, w) for a, b, w in r["words"]]} for r in found]
+    return rows
+
+
+def transcribe_meeting(folder, model_id, names, language="", vocabulary="", diarize=True, people=0, known=None,
                        report=lambda fraction: None, cancelled=lambda: False):
-    """Final transcript from every track. names maps 'me', 'them' and 'speaker' to display labels."""
+    """Final transcript from every track. names maps 'me', 'them' and 'speaker' to display labels.
+    known holds the voices the user chose to remember."""
     from . import voices
     files = tracks(folder)
     if not files:
@@ -170,13 +184,17 @@ def transcribe_meeting(folder, model_id, names, language="", vocabulary="", diar
     results = {}
     for index, path in enumerate(files):
         kind = track_kind(path)
-        samples = decode(path)
+        samples = sound(path)
         # On a call the microphone is one person. Alone, it may be a whole room.
         split = diarize and voices.available() and not (kind == MIC and CALL in kinds)
-        rows, _ = transcribe(samples, model_id, language, vocabulary, True,
-                             lambda f, i=index: report((i + f * 0.9) / len(files)), cancelled)
+        rows = transcribe_long(samples, model_id, language, vocabulary, lambda f, i=index: report((i + f * 0.9) / len(files)), cancelled)
         if split and rows:
-            rows = voices.label(rows, voices.turns(samples, people), names["speaker"])
+            turns = voices.turns(samples, people)
+            rows = voices.label(rows, turns, names["speaker"])
+            if known:
+                prints = {f"{names['speaker']} {who}": voices.voice_print(samples, [t[:2] for t in turns if t[2] == who]) for who in {t[2] for t in turns}}
+                heard = voices.recognise(prints, known)
+                rows = [r | {"speaker": heard.get(r["speaker"], r["speaker"])} for r in rows]
         for row in rows:
             row.setdefault("speaker", names["me"] if kind == MIC else names["them"] if kind == CALL else "")
             row.pop("words", None)
@@ -225,7 +243,13 @@ class Live(threading.Thread):
             except queue.Full:
                 self.missed += 1
 
-    def finish(self):
+    def finish(self, drop=False):
+        """drop: the final transcript hears everything again, so what still waits would only delay it."""
+        if drop:
+            self.buffers.clear()
+            self.missed = 0
+            while not self.pending.empty():
+                self.pending.get_nowait()
         for kind in list(self.buffers):
             self._cut(kind)
         self.pending.put(None)

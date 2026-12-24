@@ -1,18 +1,29 @@
-"""Notice when a call app starts or stops using the microphone (Windows)."""
+"""Notice when a call app starts or stops using the microphone (Windows and Linux)."""
+from pathlib import Path
 import re
+import shutil
 import sys
 
+from .audio import pulse
+
 NATIVE = {"zoom": "Zoom", "ms-teams": "Microsoft Teams", "msteams": "Microsoft Teams", "teams": "Microsoft Teams", "webex": "Webex",
-          "ciscocollabhost": "Webex", "slack": "Slack", "discord": "Discord", "whatsapp": "WhatsApp", "telegram": "Telegram"}
+          "ciscocollabhost": "Webex", "slack": "Slack", "discord": "Discord", "whatsapp": "WhatsApp", "telegram": "Telegram",
+          "zoom.real": "Zoom", "teams-for-linux": "Microsoft Teams", "telegram-desktop": "Telegram"}
 BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"}
 TITLES = ((re.compile(r"^Meet\s*[-–:]|meet\.google\.com|Google Meet", re.I), "Google Meet"), (re.compile(r"zoom", re.I), "Zoom"),
           (re.compile(r"microsoft teams|teams\.", re.I), "Microsoft Teams"), (re.compile(r"webex", re.I), "Webex"))
 
 
+def supported():
+    return sys.platform == "win32" or bool(shutil.which("pactl"))
+
+
 def apps_using_microphone():
-    """Program names Windows says are listening right now."""
+    """Names of the programs that are listening right now."""
     if sys.platform != "win32":
-        return []
+        about = [r.get("properties", {}) for r in pulse("list", "source-outputs") or []]
+        # Recording a monitor is not a microphone, and Hush itself does not count.
+        return [Path(p.get("application.process.binary") or p.get("application.name", "")).name for p in about if p.get("application.name") != "Hush"]
     import winreg
     base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
     found = []

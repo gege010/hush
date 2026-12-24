@@ -48,6 +48,11 @@ class NotesTests(unittest.TestCase):
         reply = dict(ANSWER, actions=[{"text": "Selesaikan perbaikan", "owner": "", "due": "Jumat", "at": "01:12"}])
         self.assertIn("(Dimas · Jumat) [01:12]", notes.write(FakeEngine(reply), "m", self.rows)[1])
 
+    def test_ticked_tasks_stay_ticked_when_notes_are_written_again(self):
+        old = "- [x] Perbarui halaman harga (Sari) [01:42]\n- [ ] Uji beban"
+        new = "## Tindak lanjut\n- [ ] Uji beban ulang\n- [ ] Perbarui halaman harganya (Sari) [01:42]"
+        self.assertEqual([t["done"] for t in notes.tasks_from(notes.keep_ticks(old, new))], [False, True])
+
     def test_long_meetings_are_read_in_parts(self):
         long = [dict(r, start=r["start"] + 160 * i, end=r["end"] + 160 * i) for i in range(30) for r in self.rows]
         engine = FakeEngine(ANSWER)
@@ -145,7 +150,7 @@ class DownloadTests(unittest.TestCase):
 class NetworkTests(unittest.TestCase):
     def test_ledger_records_the_internet_and_nothing_local(self):
         net.use_ledger(Path(tempfile.mkdtemp()) / "n.jsonl")
-        with patch("hush.net.urlopen"):
+        with patch("urllib.request.OpenerDirector.open"):
             net.open_url("https://example.org/x?secret=1", "calendar")
             net.open_url("http://127.0.0.1:1/x", "webhook")
         self.assertEqual([(r["host"], r["purpose"]) for r in net.history()], [("example.org", "calendar")])

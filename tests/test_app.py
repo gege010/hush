@@ -13,6 +13,7 @@ import PySide6.QtQuick
 
 from hush import audio, strings
 from hush.app import build
+from hush.library import parse_transcript
 from sample import NOTES, TALK
 from tests.test_ai import ANSWER, FakeEngine
 
@@ -171,6 +172,51 @@ class AppTests(unittest.TestCase):
         self.app.processEvents()
         self.assertGreaterEqual(seen, 9)
         self.assertEqual([p for p in problems if "undefined" in p], [])
+
+    def test_notes_can_be_brought_back_and_a_correction_reaches_them(self):
+        uid = self.hush.lib.new("Tinjauan husy")
+        self.hush.lib.set_segments(uid, parse_transcript("[00:01] A · Kita pakai husy"))
+        self.hush.open(uid)
+        self.hush._save_notes(uid, "- [x] Pasang husy (A) [00:01]")
+        self.hush._save_notes(uid, "- [ ] Pasang husy (A) [00:01]\n- Baru", rewritten=True)
+        self.assertIn("- [x] Pasang", self.hush.meeting["notes"])
+        self.assertTrue(self.hush.meeting["can_undo"])
+        self.hush.undoNotes(uid)
+        self.assertNotIn("Baru", self.hush.meeting["notes"])
+        self.hush.replaceWord("husy", "Hush", True)
+        self.assertEqual((self.hush.meeting["raw_title"], self.hush.meeting["segments"][0]["text"], self.hush.setting("vocabulary")), ("Tinjauan Hush", "Kita pakai Hush", "Hush"))
+        self.assertEqual([t["text"] for t in self.hush.lib.tasks(uid)], ["Pasang Hush"])
+        self.hush.set("vocabulary", "")
+        self.hush.editSegment(self.hush.meeting["segments"][0]["id"], "Kita memakai Hush")
+        self.assertTrue(self.hush.meeting["stale"])
+
+    def test_old_recordings_go_but_words_stay(self):
+        ids = [self.hush.lib.new("Lama"), self.hush.lib.new("Belum ditranskripsi"), self.hush.lib.new("Baru")]
+        for uid in ids:
+            wav = audio.WavFile(self.hush.lib.folder(uid) / "mic.wav")
+            wav.close()
+        for uid in (ids[0], ids[2]):
+            self.hush.lib.set_segments(uid, parse_transcript("[00:01] A · Halo"))
+        with self.hush.lib.db:
+            self.hush.lib.db.execute("UPDATE meetings SET created='2020-01-01 00:00:00' WHERE id IN (?,?)", ids[:2])
+        self.hush.set("audio_days", "30")
+        self.assertEqual([len(audio.tracks(self.hush.lib.folder(u))) for u in ids], [0, 1, 1])
+        self.assertEqual(len(self.hush.lib.segments(ids[0])), 1)
+        self.hush.set("audio_days", "")
+
+    def test_a_call_is_recorded_by_itself_only_when_asked(self):
+        with patch("hush.detect.supported", return_value=True), patch("hush.detect.current_call", return_value="Zoom"), patch.object(self.hush, "record") as record:
+            self.hush.seen_call = ""
+            self.hush._watch()
+            self.assertEqual((record.called, self.hush.prompt["kind"]), (False, "started"))
+            self.hush.dismissPrompt()
+            self.hush.set("auto_record", True)
+            self.hush.seen_call = ""
+            self.hush._watch()
+            self.hush._watch()
+            record.assert_called_once_with("", "Zoom")
+        self.hush.set("auto_record", False)
+        self.hush.seen_call = ""
 
     def test_window_place_is_kept_and_damage_is_ignored(self):
         self.hush.set("window", "not json")

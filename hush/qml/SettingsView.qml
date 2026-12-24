@@ -56,8 +56,15 @@ Item {
                 SetRow { text: hush.t.vocabulary; note: hush.t.vocabulary_hint; Field { width: 300; text: v.s.vocabulary; onEditingFinished: hush.set("vocabulary", text) } }
                 SetRow { text: hush.t.live_transcript; Toggle { checked: v.s.live; onToggled: hush.set("live", checked); Accessible.name: hush.t.live_transcript } }
                 SetRow { text: hush.t.diarize; Toggle { checked: v.s.diarize; onToggled: hush.set("diarize", checked); Accessible.name: hush.t.diarize } }
-                SetRow { text: hush.t.keep_audio; Toggle { checked: v.s.keep_audio; onToggled: hush.set("keep_audio", checked); Accessible.name: hush.t.keep_audio } }
+                SetRow { text: hush.t.voices_known; note: hush.voices.length ? "" : hush.t.voices_none
+                    Flow { width: hush.voices.length ? 380 : 0; spacing: 6; layoutDirection: Qt.RightToLeft
+                        Repeater { model: hush.voices; Btn { text: modelData; kind: "soft"; icon_: "trash"; tip: hush.t.remove; onClicked: hush.forgetVoice(modelData) } } } }
+                SetRow { text: hush.t.keep_audio; note: hush.t.keep_hint
+                    Pick { value: v.s.keep_audio ? v.s.audio_days : "never"
+                        options: [{ id: "", name: hush.t.keep_forever }].concat(["90", "30", "7"].map(n => ({ id: n, name: hush.t.keep_days.replace("{0}", n) })), [{ id: "never", name: hush.t.keep_never }])
+                        onPicked: id => { hush.set("keep_audio", id !== "never"); hush.set("audio_days", id === "never" ? "" : id) } } }
                 SetRow { visible: v.s.can_detect; text: hush.t.detect; Toggle { checked: v.s.detect; onToggled: hush.set("detect", checked); Accessible.name: hush.t.detect } }
+                SetRow { visible: v.s.can_detect && v.s.detect; text: hush.t.auto_record; note: hush.t.auto_record_hint; Toggle { checked: v.s.auto_record; onToggled: hush.set("auto_record", checked); Accessible.name: hush.t.auto_record } }
                 SetRow { visible: v.s.can_detect; text: hush.t.auto_stop; Toggle { checked: v.s.auto_stop; enabled: v.s.detect; onToggled: hush.set("auto_stop", checked); Accessible.name: hush.t.auto_stop } }
                 SetRow { visible: v.s.can_dictate; text: hush.t.dictation; note: hush.t.dictation_hint.replace("{0}", v.s.hotkey); Toggle { checked: v.s.dictation; onToggled: hush.set("dictation", checked); Accessible.name: hush.t.dictation } }
             }

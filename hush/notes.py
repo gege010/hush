@@ -1,4 +1,5 @@
 """Meeting notes: every line points at the moment it came from."""
+from difflib import SequenceMatcher
 import json
 import re
 
@@ -209,6 +210,15 @@ def tasks_from(markdown):
         owner, _, due = about[1].partition(" · ") if about else ("", "", "")
         out.append({"text": text[:about.start()] if about else text, "owner": owner, "due": due, "at": at, "done": match[1] != " "})
     return out
+
+
+def keep_ticks(old, new):
+    """Notes written again keep the tasks that were already ticked, even when their words changed a little."""
+    done = [t["text"].lower() for t in tasks_from(old) if t["done"]]
+    for position, task in enumerate(tasks_from(new)):
+        if any(SequenceMatcher(None, task["text"].lower(), text).ratio() > 0.75 for text in done):
+            new = check_task(new, position, True)
+    return new
 
 
 def check_task(markdown, position, done):

@@ -46,6 +46,51 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(lib.list("sinkron"), [])
         lib.close()
 
+    def test_hushed_words_leave_no_trace(self):
+        lib = Library(self.root)
+        uid, other = lib.new("Gaji"), lib.new("Lain")
+        lib.set_segments(uid, parse_transcript("[00:01] A · Halo semuanya\n[00:10] A · Gajinya kodezebra juta\n[00:20] A · Kita lanjut besok"))
+        lib.update(uid, notes="Rapat singkat. Gajinya kodezebra juta.\n\n## Gaji\n- Naik jadi kodezebra [00:10]\n\n## Lain\n- Lanjut besok [00:20]\n- [ ] Transfer kodezebra (A) [00:10]", notes_before="kodezebra")
+        lib.remember("*", "Berapa?", "kodezebra [1]", '[{"meeting":"%s"}]' % uid)
+        lib.remember("*", "Lain?", "tetap ada", '[{"meeting":"%s"}]' % other)
+        backup = sqlite3.connect(self.root / "library.v1-backup.sqlite3")
+        with backup:
+            backup.execute("CREATE TABLE meetings (id TEXT, transcript TEXT)")
+            backup.execute("INSERT INTO meetings VALUES (?, 'kodezebra'), ('lama', 'tetap')", (uid,))
+        backup.close()
+        lib.hush(uid, 9, 15)
+        self.assertEqual(lib.get(uid)["notes"], "Rapat singkat.\n\n## Lain\n- Lanjut besok [00:20]")
+        self.assertEqual([q["answer"] for q in lib.questions("*")], ["tetap ada"])
+        lib.close()
+        for path in self.root.glob("*.sqlite3*"):
+            self.assertNotIn(b"zebra", path.read_bytes(), path.name)
+
+    def test_version_2_library_is_upgraded(self):
+        lib = Library(self.root)
+        uid = lib.new("Lama")
+        with lib.db:
+            lib.db.execute("DROP TABLE known_voices")
+            lib.db.execute("ALTER TABLE meetings DROP COLUMN notes_before")
+            lib.db.execute("ALTER TABLE meetings DROP COLUMN number")
+            lib.db.execute("PRAGMA user_version=2")
+        lib.close()
+        lib = Library(self.root)
+        lib.know_voice("Rani", [0.5, -0.25])
+        self.assertEqual((lib.get(uid)["title"], lib.get(uid)["notes_before"], lib.known_voices()), ("Lama", "", {"Rani": [0.5, -0.25]}))
+        self.assertTrue((self.root / "library.v2-backup.sqlite3").exists())
+        self.assertEqual(len(lib.list("lama")), 1)
+        lib.close()
+
+    def test_a_misheard_word_is_corrected_everywhere(self):
+        lib = Library(self.root)
+        uid = lib.new("Rapat husy")
+        lib.set_segments(uid, parse_transcript("[00:01] A · Husy bagus, husyan tidak\n[00:05] A · Pakai husy"))
+        lib.update(uid, notes="- husy siap [00:01]")
+        self.assertEqual(lib.replace(uid, "husy", "Hush"), 4)
+        self.assertEqual([r["text"] for r in lib.segments(uid)], ["Hush bagus, husyan tidak", "Pakai Hush"])
+        self.assertEqual((lib.get(uid)["title"], lib.get(uid)["notes"], len(lib.list("hush"))), ("Rapat Hush", "- Hush siap [00:01]", 1))
+        lib.close()
+
     def test_hushed_words_are_gone_everywhere(self):
         lib = Library(self.root)
         uid = lib.new("Rahasia")

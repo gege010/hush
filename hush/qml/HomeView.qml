@@ -12,6 +12,7 @@ Flickable {
     property var pick: ({ mics: [], speakers: [], mic: "", speaker: "" })
     function refresh() { pick = hush.devices() }
     Component.onCompleted: refresh()
+    Connections { target: hush; function onDevicesChanged() { home.refresh() } }
     onVisibleChanged: if (visible) { refresh(); greet.restart() }
     // One soft pluck on arrival, so people discover that the line is alive.
     Timer { id: greet; interval: 420; running: true; onTriggered: if (home.visible) string.pluck(string.width * 0.36, 0.16) }

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 root = Path(__file__).resolve().parent.parent
 files = sorted(p.stem for p in (root / "tests").glob("test_*.py"))
 

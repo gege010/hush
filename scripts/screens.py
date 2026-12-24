@@ -44,6 +44,9 @@ for second in range(160):
 wav.close()
 lib.db.execute("INSERT INTO quiet VALUES (?,?,?)", (uid, 97, 101))
 lib.db.commit()
+for name in ("Dimas", "Rani"):
+    lib.know_voice(name, [1.0])
+lib.update(uid, notes_before=NOTES)
 lib.close()
 app, engine, hush = build(background=False)
 hush.set("ui_language", language)
@@ -65,6 +68,9 @@ for page in pages:
             view = next(i for i in window.findChildren(QQuickItem) if i.metaObject().className().startswith("MeetingView"))
             view.setProperty("panel", int(extra or 0))
             view.setProperty("position", 60.0)
+        elif name == "dialog":          # dialog:fix_word opens the dialog with that title over the last page
+            from PySide6.QtCore import QObject
+            QMetaObject.invokeMethod(next(o for o in window.findChildren(QObject) if o.property("title") == hush.t[extra] and o.property("confirm")), "open")
         elif name == "record":
             from hush.audio import Recorder
 

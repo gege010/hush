@@ -1,8 +1,11 @@
 """Recording: microphone and computer sound as two aligned 16 kHz tracks."""
+import json
 import math
+import os
 from pathlib import Path
 import queue
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -10,6 +13,7 @@ import time
 import numpy as np
 
 RATE = 16000
+LINUX = sys.platform.startswith("linux")
 MIC, CALL = "mic", "call"
 TRACKS = (MIC, CALL)
 LEGACY = {"Mikrofon": MIC, "Peserta": CALL}
@@ -63,54 +67,79 @@ class WavFile:
             self.handle.close()
 
 
-def silence_file(path, start, end):
-    """Overwrite part of a saved 16-bit WAV with silence. The original sound is gone for good."""
-    with open(path, "r+b") as handle:
-        if handle.read(12)[8:] != b"WAVE":
-            raise ValueError("not_wav")
-        width = rate = 0
-        while len(head := handle.read(8)) == 8:
-            name, size = head[:4], struct.unpack("<I", head[4:])[0]
-            if name == b"fmt ":
-                fmt = handle.read(size)
-                rate, width = struct.unpack("<I", fmt[4:8])[0], struct.unpack("<H", fmt[12:14])[0]
-            elif name == b"data":
-                origin, total = handle.tell(), size // width
-                first, last = (max(0, min(total, int(t * rate))) for t in (start, end))
-                handle.seek(origin + first * width)
-                handle.write(bytes((last - first) * width))
-                return
-            else:
-                handle.seek(size + size % 2, 1)
+def _layout(handle):
+    """(rate, channels, bytes per frame, first byte, frames) of a WAV file."""
+    if handle.read(12)[8:] != b"WAVE":
+        raise ValueError("not_wav")
+    rate = channels = width = 0
+    while len(head := handle.read(8)) == 8:
+        name, size = head[:4], struct.unpack("<I", head[4:])[0]
+        if name == b"fmt ":
+            fmt = handle.read(size)
+            channels, rate, width = struct.unpack("<H", fmt[2:4])[0], struct.unpack("<I", fmt[4:8])[0], struct.unpack("<H", fmt[12:14])[0]
+        elif name == b"data" and width:
+            origin = handle.tell()
+            return rate, channels, width, origin, min(size, handle.seek(0, 2) - origin) // width
+        else:
+            handle.seek(size + size % 2, 1)
     raise ValueError("not_wav")
+
+
+def silence_file(path, start, end):
+    """Overwrite part of a saved WAV with silence. The original sound is gone for good."""
+    with open(path, "r+b") as handle:
+        rate, _, width, origin, total = _layout(handle)
+        first, last = (max(0, min(total, int(t * rate))) for t in (start, end))
+        handle.seek(origin + first * width)
+        handle.write(bytes((last - first) * width))
+
+
+def floats(samples):
+    return samples.astype(np.float32) / 32768 if samples.dtype == np.int16 else samples
+
+
+def sound(path):
+    """16-bit samples at 16 kHz. What Hush recorded itself stays on disk until a part is used, so length costs no memory."""
+    with open(path, "rb") as handle:
+        try:
+            rate, channels, width, origin, frames = _layout(handle)
+        except ValueError:
+            frames = 0
+    if frames and (rate, channels, width) == (RATE, 1, 2):
+        return np.memmap(path, "<i2", "r", origin, (frames,))
+    parts = []
+    _read(path, parts.append)
+    return np.concatenate(parts)
 
 
 def decode(path):
     """Any sound or video file as 16 kHz mono floats."""
-    import wave
-    try:
-        with wave.open(str(path), "rb") as wav:
-            if wav.getframerate() == RATE and wav.getsampwidth() == 2:          # what Hush records itself
-                return np.frombuffer(wav.readframes(wav.getnframes()), "<i2").reshape(-1, wav.getnchannels()).mean(axis=1, dtype=np.float32) / 32768
-    except (wave.Error, EOFError):
-        pass
+    return floats(sound(path))
+
+
+def _read(path, take_block):
+    """Decode any file piece by piece into 16 kHz mono 16-bit blocks."""
     # Everything else goes through the FFmpeg that comes with Qt, so Hush needs no second copy.
     from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
     from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
     kinds = QAudioFormat.SampleFormat
     kinds = {kinds.UInt8: ("u1", 128, 128), kinds.Int16: ("<i2", 0, 32768), kinds.Int32: ("<i4", 0, 2147483648), kinds.Float: ("<f4", 0, 1)}
     app = QCoreApplication.instance() or QCoreApplication([])
-    decoder, loop, parts, resampler = QAudioDecoder(), QEventLoop(), [], [None]
+    decoder, loop, resampler, count = QAudioDecoder(), QEventLoop(), [None], [0]
     stalled = QTimer(interval=30000, singleShot=True)
+
+    def give(block):
+        count[0] += len(block)
+        take_block(block)
 
     def take():
         while decoder.bufferAvailable():
             block = decoder.read()          # in the file's own rate: Qt stalls on some MP3 files when asked to resample
             form = block.format()
             kind, zero, full = kinds[form.sampleFormat()]
-            sound = np.frombuffer(bytes(block.constData()), kind).reshape(-1, form.channelCount()).mean(axis=1, dtype=np.float64)
+            wave_ = np.frombuffer(bytes(block.constData()), kind).reshape(-1, form.channelCount()).mean(axis=1, dtype=np.float64)
             resampler[0] = resampler[0] or Resampler(form.sampleRate())
-            parts.append(resampler[0].feed((sound - zero) * (32768 / full)))
+            give(resampler[0].feed((wave_ - zero) * (32768 / full)))
         stalled.start()
     decoder.setSource(QUrl.fromLocalFile(str(path)))
     decoder.bufferReady.connect(take)
@@ -121,26 +150,35 @@ def decode(path):
     if decoder.error() == QAudioDecoder.Error.NoError:
         loop.exec()
     take()
-    if parts:
-        parts.append(resampler[0].feed(np.zeros(resampler[0].half)))
-    broken = not parts or decoder.error() != QAudioDecoder.Error.NoError
+    if resampler[0]:
+        give(resampler[0].feed(np.zeros(resampler[0].half)))
     decoder.stop()
     del app
-    if broken and not any(map(len, parts)):
+    if not count[0]:
         raise ValueError("no_audio")
-    return np.concatenate(parts).astype(np.float32) / 32768 if parts else np.zeros(0, np.float32)
 
 
 def import_audio(source, target):
     """Store any audio or video as one 16 kHz track. Returns its length in seconds."""
-    samples = decode(source)
-    if not len(samples):
-        raise ValueError("no_audio")
     wav = WavFile(target)
-    for at in range(0, len(samples), RATE * 60):
-        wav.write(np.clip(samples[at:at + RATE * 60] * 32767, -32768, 32767))
-    wav.close()
-    return len(samples) / RATE
+    try:
+        _read(source, wav.write)
+    finally:
+        wav.close()
+    return wav.frames / RATE
+
+
+def pieces(samples, length=600, search=60):
+    """(first, last) sample of parts of about ten minutes, cut where it is quietest, so long meetings fit in memory."""
+    at, step = 0, RATE // 2
+    while len(samples) - at > (length + search) * RATE:
+        area = floats(samples[at + (length - search) * RATE:at + length * RATE])
+        loud = np.square(area[:len(area) // step * step]).reshape(-1, step).mean(axis=1)
+        end = at + (length - search) * RATE + int(np.argmin(loud)) * step + step // 2
+        yield at, end
+        at = end
+    if len(samples) > at:
+        yield at, len(samples)
 
 
 def peaks(folder, count=600):
@@ -183,7 +221,58 @@ def duration(folder):
     return longest
 
 
+class PulseStream:
+    """Linux: one source of PulseAudio or PipeWire, already at 16 kHz mono. Monitors carry what the speaker plays."""
+
+    def __init__(self, source, on_block):
+        self.process = subprocess.Popen(["parec", "-d", source, "--format=s16le", f"--rate={RATE}", "--channels=1", "--latency-msec=50", "--client-name=Hush"],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.reader = threading.Thread(target=self._read, args=(on_block,), daemon=True)
+        self.reader.start()
+
+    def _read(self, on_block):
+        while block := self.process.stdout.read(RATE // 20 * 2):
+            on_block(block[:len(block) // 2 * 2])
+
+    def close(self):
+        self.process.terminate()
+        self.process.wait(3)
+        self.reader.join(3)
+
+
+def pulse(*question):
+    """An answer of pactl as data, or None where there is no PulseAudio or PipeWire."""
+    if not LINUX:
+        return None
+    try:
+        done = subprocess.run(["pactl", "-f", "json", *question], capture_output=True, encoding="utf-8", timeout=5, env={**os.environ, "LC_ALL": "C.UTF-8"})
+        return json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _pulse_sources(monitors):
+    """Sources by their readable name, the default one first."""
+    rows, about = pulse("list", "sources"), pulse("info") or {}
+    if rows is None:
+        return []
+    usual = about.get("default_sink_name", "") + ".monitor" if monitors else about.get("default_source_name", "")
+    found = [{"name": r["description"].removeprefix("Monitor of "), "index": r["name"]} for r in rows if r["name"].endswith(".monitor") == monitors]
+    return sorted(found, key=lambda r: r["index"] != usual)
+
+
+def rescan():
+    """PortAudio lists devices once, when it starts. Start it again so a headset plugged in later is seen. No stream may be open."""
+    if LINUX:
+        return
+    import sounddevice as sd
+    sd._terminate()
+    sd._initialize()
+
+
 def microphones():
+    if LINUX:
+        return _pulse_sources(False)
     import sounddevice as sd
     seen, rows = set(), []
     hosts = sd.query_hostapis()
@@ -203,6 +292,8 @@ def microphones():
 
 
 def default_microphone(rows):
+    if LINUX:
+        return rows[0] if rows else None
     import sounddevice as sd
     if sys.platform == "win32":
         for host in sd.query_hostapis():
@@ -218,6 +309,8 @@ def default_microphone(rows):
 
 def speakers():
     """Outputs whose sound can be recorded. On macOS that is a virtual input such as BlackHole."""
+    if LINUX:
+        return _pulse_sources(True)
     if sys.platform == "win32":
         import pyaudiowpatch as pa
         with pa.PyAudio() as api:
@@ -263,21 +356,25 @@ class Track:
     """Resamples one device to 16 kHz and keeps it on the meeting clock."""
 
     def __init__(self, recorder, label, rate, channels):
-        self.recorder, self.label, self.rate, self.channels = recorder, label, rate, channels
+        self.recorder, self.label = recorder, label
         self.wav = WavFile(recorder.folder / f"{label}.wav")
-        self.resampler = Resampler(rate)
         self.level = 0.0
+        self.plug(rate, channels)
+
+    def plug(self, rate, channels):
+        """Use a device from now on. Sound of the previous one still in the inbox keeps its own rate."""
+        self.source = (Resampler(rate), channels)
 
     def feed(self, data):
-        self.recorder.inbox.put((self, data, time.monotonic()))
+        self.recorder.inbox.put((self, self.source, data, time.monotonic()))
 
-    def process(self, data, arrived):
+    def process(self, source, data, arrived):
         rec = self.recorder
         if rec.paused:
             self.level = 0.0
             return
-        samples = np.frombuffer(data, "<i2").reshape(-1, self.channels)
-        block = self.resampler.feed(samples.mean(axis=1))
+        resampler, channels = source
+        block = resampler.feed(np.frombuffer(data, "<i2").reshape(-1, channels).mean(axis=1))
         if not len(block):
             return
         # Loopback devices stop calling back while nothing plays. Fill the hole so both tracks share one clock.
@@ -307,7 +404,7 @@ class Recorder:
 
     def __init__(self, folder, listener=None):
         self.folder, self.listener = Path(folder), listener
-        self.inbox, self.tracks, self.streams = queue.Queue(), {}, []
+        self.inbox, self.tracks, self.streams = queue.Queue(), {}, {}
         self.api = None
         self.paused = self.off_record = False
         self.overflows = 0
@@ -334,19 +431,57 @@ class Recorder:
         self.writer = threading.Thread(target=self._drain, daemon=True)
         self.writer.start()
         try:
-            if mic is not None:
-                self._open_input(mic, MIC)
-            if speaker is not None:
-                self._open_loopback(speaker) if sys.platform == "win32" else self._open_input(speaker, CALL)
+            self._open(mic, speaker)
         except Exception:
             self.stop()
             raise
 
-    def _open_input(self, index, label):
+    def _open(self, mic, speaker):
+        if mic is not None:
+            self._open_input(mic, MIC)
+        if speaker is not None:
+            self._open_loopback(speaker) if sys.platform == "win32" else self._open_input(speaker, CALL)
+
+    def _close(self):
+        for stream in self.streams.values():
+            try:
+                stream.close()
+            except Exception:
+                pass
+        self.streams.clear()
+        if self.api:
+            self.api.terminate()
+            self.api = None
+
+    def switch(self, choose):
+        """The user plugged in or removed a headset. choose() looks at the devices again and returns (mic, speaker).
+        The meeting clock keeps running; the short gap is filled with silence. Returns False when nothing could be opened."""
+        self._close()
+        rescan()
+        mic, speaker = choose()
+        for open_, index in ((self._open_input, mic), (self._open_loopback if sys.platform == "win32" else lambda i: self._open_input(i, CALL), speaker)):
+            try:
+                if index is not None:
+                    open_(index)
+            except Exception:
+                continue
+        return bool(self.streams)
+
+    def _track(self, label, rate, channels):
+        if label in self.tracks:
+            self.tracks[label].plug(rate, channels)
+        else:
+            self.tracks[label] = Track(self, label, rate, channels)
+        return self.tracks[label]
+
+    def _open_input(self, index, label=MIC):
+        if LINUX:
+            self.streams[label] = PulseStream(index, self._track(label, RATE, 1).feed)
+            return
         import sounddevice as sd
         info = sd.query_devices(index)
         channels, rate = min(2, info["max_input_channels"]), int(info["default_samplerate"])
-        track = self.tracks[label] = Track(self, label, rate, channels)
+        track = self._track(label, rate, channels)
 
         def callback(data, frames, timing, status):
             if status.input_overflow:
@@ -354,7 +489,7 @@ class Recorder:
             track.feed(bytes(data))
         stream = sd.RawInputStream(device=index, channels=channels, samplerate=rate, dtype="int16",
                                    blocksize=rate // 20, callback=callback)
-        self.streams.append(stream)
+        self.streams[label] = stream
         stream.start()
 
     def _open_loopback(self, index):
@@ -362,19 +497,19 @@ class Recorder:
         self.api = pa.PyAudio()
         info = self.api.get_device_info_by_index(index)
         channels, rate = int(info["maxInputChannels"]), int(info["defaultSampleRate"])
-        track = self.tracks[CALL] = Track(self, CALL, rate, channels)
+        track = self._track(CALL, rate, channels)
 
         def callback(data, frames, timing, status):
             track.feed(data)
             return None, pa.paContinue
-        self.streams.append(self.api.open(format=pa.paInt16, channels=channels, rate=rate, input=True,
-                                          input_device_index=index, frames_per_buffer=rate // 20, stream_callback=callback))
+        self.streams[CALL] = self.api.open(format=pa.paInt16, channels=channels, rate=rate, input=True,
+                                           input_device_index=index, frames_per_buffer=rate // 20, stream_callback=callback)
 
     def _drain(self):
         while (item := self.inbox.get()) is not None:
-            track, data, arrived = item
+            track, source, data, arrived = item
             try:
-                track.process(data, arrived)
+                track.process(source, data, arrived)
             except Exception:
                 self.overflows += 1
 
@@ -393,8 +528,9 @@ class Recorder:
         if on and not self.off_record:
             self.off_record, self.off_began = True, self.clock()
         elif not on and self.off_record:
+            self.mute_until = self.clock()          # sound still in the inbox was said off the record
             self.off_record = False
-            self.quiet.append((self.off_began, self.clock()))
+            self.quiet.append((self.off_began, self.mute_until))
             self.off_began = None
 
     def hush_back(self, length=30):
@@ -410,15 +546,7 @@ class Recorder:
     def stop(self):
         self.go_off_record(False)
         final = self.clock()
-        for stream in self.streams:
-            try:
-                stream.close()
-            except Exception:
-                pass
-        self.streams.clear()
-        if self.api:
-            self.api.terminate()
-            self.api = None
+        self._close()
         if self.writer:
             self.inbox.put(None)
             self.writer.join(20)

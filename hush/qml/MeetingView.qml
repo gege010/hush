@@ -68,6 +68,8 @@ Item {
                 x: more.width - width; y: more.height + 6; width: 250
                 contentItem: Column {
                     MenuRow { width: 238; icon_: "edit"; text: v.m.notes ? hush.t.rewrite_notes : hush.t.write_notes; enabled: !v.m.busy; onClicked: { menu.close(); hush.writeNotes(v.m.id) } }
+                    MenuRow { width: 238; visible: !!v.m.can_undo; icon_: "undo"; text: hush.t.undo_notes; enabled: !v.m.busy; onClicked: { menu.close(); hush.undoNotes(v.m.id) } }
+                    MenuRow { width: 238; visible: !!v.m.segments && v.m.segments.length > 0; icon_: "search"; text: hush.t.fix_word; enabled: !v.m.busy; onClicked: { menu.close(); word.open() } }
                     MenuRow { width: 238; visible: !!v.m.has_audio; icon_: "mic"; text: v.m.segments && v.m.segments.length ? hush.t.transcribe_again : hush.t.transcribe; enabled: !v.m.busy; onClicked: { menu.close(); v.m.segments && v.m.segments.length ? again.open() : hush.transcribe(v.m.id) } }
                     MenuRow { width: 238; icon_: "folder"; text: hush.t.move_to; onClicked: { menu.close(); folder.open() } }
                     MenuRow { width: 238; visible: !!v.m.has_audio; icon_: "file"; text: hush.t.show_files; onClicked: { menu.close(); hush.showFiles(v.m.id) } }
@@ -264,10 +266,21 @@ Item {
     Dialogue {
         id: rename; property string old
         title: hush.t.rename_speaker; confirm: hush.t.rename; canConfirm: newName.text.trim() !== ""
-        onOpened: { newName.forceActiveFocus(); newName.selectAll() }
-        onConfirmed: hush.renameSpeaker(old, newName.text)
+        readonly property bool known: hush.voices.indexOf(newName.text.trim()) >= 0
+        onOpened: { newName.forceActiveFocus(); newName.selectAll(); keep.checked = false }
+        onConfirmed: { hush.renameSpeaker(old, newName.text); if (keep.checked && keepRow.visible) hush.rememberVoice(newName.text.trim()) }
         Field { id: newName; width: parent.width; onAccepted: { rename.confirmed(); rename.close() } }
         Flow { width: parent.width; spacing: 6; Repeater { model: v.m.people || []; Btn { text: modelData; kind: "soft"; onClicked: newName.text = modelData } } }
+        SetRow { id: keepRow; visible: !!v.m.has_audio && !rename.known; text: hush.t.remember_voice; note: hush.t.remember_hint; Toggle { id: keep; Accessible.name: hush.t.remember_voice } }
+    }
+    Dialogue {
+        id: word
+        title: hush.t.fix_word; body: hush.t.fix_word_body; confirm: hush.t.replace; canConfirm: wrong.text.trim() !== "" && right.text.trim() !== ""
+        onOpened: { wrong.text = ""; right.text = ""; wrong.forceActiveFocus() }
+        onConfirmed: hush.replaceWord(wrong.text, right.text, learn.checked)
+        Field { id: wrong; width: parent.width; placeholderText: hush.t.heard_as; onAccepted: right.forceActiveFocus() }
+        Field { id: right; width: parent.width; placeholderText: hush.t.should_be; onAccepted: if (word.canConfirm) { word.confirmed(); word.close() } }
+        SetRow { text: hush.t.learn_word; Toggle { id: learn; checked: true; Accessible.name: hush.t.learn_word } }
     }
     Dialogue {
         id: folder

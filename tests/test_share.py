@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from hush import detect, meetings, share
+from hush import detect, meetings, net, share
 from hush.library import Library, parse_transcript
 from hush.roster import RosterBridge, meeting_room
 
@@ -50,8 +50,22 @@ class ShareTests(unittest.TestCase):
         self.assertEqual((names("--allow-changes"), lib.get(uid)["title"], lib.get(uid)["jottings"]), (6, "Baru", "Ingat"))
         lib.close()
 
+    def test_a_redirect_is_listed_and_may_not_lead_to_plain_or_local_addresses(self):
+        ledger = Path(tempfile.mkdtemp()) / "network.jsonl"
+        before = net._ledger
+        net.use_ledger(ledger)
+        try:
+            go = lambda url, local=False: net._Redirects("update", local).redirect_request(Request("https://a.example/x"), None, 302, "", {}, url)
+            self.assertEqual(go("https://cdn.example/x").full_url, "https://cdn.example/x")
+            for bad in ("http://cdn.example/x", "http://127.0.0.1:80/", "https://localhost/", "file:///c:/x"):
+                with self.assertRaises(ValueError, msg=bad):
+                    go(bad)
+            self.assertEqual([r["host"] for r in net.history()], ["cdn.example"])
+        finally:
+            net._ledger = before
+
     def test_webhook_is_signed_and_carries_no_content(self):
-        with patch("hush.net.urlopen") as send:
+        with patch("urllib.request.OpenerDirector.open") as send:
             share.notify("https://example.org/hook", "secret", "abc")
         req = send.call_args.args[0]
         self.assertEqual(set(json.loads(req.data)), {"event", "event_id", "meeting_id"})

@@ -1,6 +1,8 @@
 """Tell speakers apart by voice, on this computer."""
+import numpy as np
+
 from . import catalog
-from .audio import RATE
+from .audio import RATE, floats
 
 
 def available():
@@ -22,9 +24,41 @@ def turns(samples, people=0):
     engine = so.OfflineSpeakerDiarization(config)
     assert engine.sample_rate == RATE
     order, rows = {}, []
-    for turn in engine.process(samples).sort_by_start_time():
+    for turn in engine.process(floats(samples)).sort_by_start_time():
         rows.append((turn.start, turn.end, order.setdefault(turn.speaker, len(order) + 1)))
     return rows
+
+
+def voice_print(samples, spans):
+    """A row of numbers that describes one voice, from up to 45 seconds of its speech. None when there is too little."""
+    import sherpa_onnx as so
+    spans = sorted((s for s in spans if s[1] - s[0] >= 1), key=lambda s: s[0] - s[1])
+    engine = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(model=str(catalog.folder("voices") / "embedding.onnx"), num_threads=4))
+    stream, heard = engine.create_stream(), 0
+    for start, end in spans:
+        part = floats(samples[int(start * RATE):int(min(end, start + 45 - heard) * RATE)])
+        stream.accept_waveform(RATE, part)
+        heard += len(part) / RATE
+        if heard >= 45:
+            break
+    if heard < 3:
+        return None
+    stream.input_finished()
+    row = np.asarray(engine.compute(stream), np.float32)
+    return (row / (np.linalg.norm(row) or 1)).tolist()
+
+
+def recognise(prints, known, least=0.6, lead=0.08):
+    """{speaker: name} for voices the user chose to remember. Rather no name than a wrong one: a match has to be
+    close, and clearly closer than any other name."""
+    names, found, taken = list(known), {}, set()
+    scores = [(float(np.dot(p, known[n])), who, n) for who, p in prints.items() if p for n in names if len(known[n]) == len(p)]
+    for score, who, name in sorted(scores, reverse=True):
+        rival = max((s for s, w, n in scores if w == who and n != name), default=-1)
+        if score >= least and score - rival >= lead and who not in found and name not in taken:
+            found[who] = name
+            taken.add(name)
+    return found
 
 
 def _speaker_at(turns_, start, end):

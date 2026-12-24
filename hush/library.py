@@ -1,5 +1,5 @@
 """Meetings on disk: SQLite for text, one folder per meeting for audio."""
-from datetime import datetime, timezone
+from array import array
 from pathlib import Path
 import re
 import shutil
@@ -7,9 +7,11 @@ import sqlite3
 import threading
 from uuid import uuid4
 
-SCHEMA = 2
+SCHEMA = 3
+ERASES = sqlite3.sqlite_version_info >= (3, 42)          # the search index can overwrite deleted words by itself
 STAMP = re.compile(r"^\[(?:(\d+):)?(\d+):(\d\d)\]\s*(?:([^·\n]{1,60}?) · )?(.*)$")
 WORD = re.compile(r"\w+", re.UNICODE)
+CITED = re.compile(r"\[(\d+(?::\d\d){1,2})\]")
 
 
 def clock(seconds):
@@ -49,6 +51,21 @@ def render_transcript(segments):
                      for s in segments)
 
 
+def without(markdown, start, end, lost):
+    """Notes without what was said between start and end: lines that point there, and sentences with words said only there."""
+    out = []
+    for line in markdown.splitlines():
+        stamps = [seconds(s) for s in CITED.findall(line)]
+        if any(int(start) <= s < end for s in stamps):
+            continue
+        if not stamps and not line.startswith("#"):
+            line = " ".join(s for s in re.split(r"(?<=[.!?])\s+", line) if not lost & set(WORD.findall(s.lower())))
+        out.append(line)
+    # A heading whose lines are all gone goes too.
+    kept = [l for i, l in enumerate(out) if not l.startswith("#") or next((n for n in out[i + 1:] if n.strip()), "#")[0] != "#"]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 class Library:
     """Safe to use from worker threads: one connection, one lock."""
 
@@ -59,6 +76,7 @@ class Library:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA secure_delete=ON")          # deleted words are overwritten, not only unlinked
         self._migrate()
 
     def close(self):
@@ -71,6 +89,8 @@ class Library:
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version >= SCHEMA:
             return
+        if version == 2:
+            return self._third()
         legacy = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='meetings'").fetchone()
         if legacy:
             copy = sqlite3.connect(self.root / "library.v1-backup.sqlite3")
@@ -100,23 +120,73 @@ class Library:
             ):
                 self.db.execute(statement)
             for row in self.db.execute("SELECT id, transcript FROM meetings").fetchall():
-                self._write_segments(row["id"], parse_transcript(row["transcript"] or ""))
+                self.db.executemany("INSERT INTO segments(meeting,start,end,speaker,text) VALUES (?,?,?,?,?)",
+                                    [(row["id"], s["start"], s["end"], s["speaker"], s["text"]) for s in parse_transcript(row["transcript"] or "")])
+            self.db.execute("PRAGMA user_version=2")
+        self._third(backup=False)
+
+    def _third(self, backup=True):
+        """Version 2.3: notes can be brought back, voices can be remembered, deleted text leaves no trace, and the search
+        index finds its own rows by number, so saving stays quick however large the library is."""
+        if backup:
+            copy = self.root / "library.v2-backup.sqlite3"
+            copy.unlink(missing_ok=True)
+            self.db.execute("VACUUM INTO ?", (str(copy),))          # a clean copy, without remains of deleted text
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("ALTER TABLE meetings ADD COLUMN notes_before TEXT NOT NULL DEFAULT ''")
+            self.db.execute("CREATE TABLE known_voices (name TEXT PRIMARY KEY, print BLOB NOT NULL)")
+            self.db.execute("ALTER TABLE meetings ADD COLUMN number INTEGER NOT NULL DEFAULT 0")
+            self.db.execute("UPDATE meetings SET number=rowid")
+            self.db.execute("DROP TABLE search")
+            self.db.execute("CREATE VIRTUAL TABLE search USING fts5(meeting UNINDEXED, kind UNINDEXED, ref UNINDEXED, body, tokenize='unicode61 remove_diacritics 2')")
+            if ERASES:
+                self.db.execute("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)")
+            self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments")
+            for row in self.db.execute("SELECT id FROM meetings").fetchall():
                 self._index(row["id"])
             self.db.execute(f"PRAGMA user_version={SCHEMA}")
+        self.db.execute("VACUUM")
+
+    def _forget_in_backups(self, uid):
+        """A safety copy must not keep what the user erased."""
+        for path in self.root.glob("library.v*-backup.sqlite3"):
+            copy = sqlite3.connect(path)
+            try:
+                copy.execute("PRAGMA secure_delete=ON")
+                tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                with copy:
+                    for table in ("segments", "tasks", "quiet", "questions", "roster", "search"):
+                        if table in tables:
+                            copy.execute(f"DELETE FROM {table} WHERE meeting=?", (uid,))
+                    copy.execute("DELETE FROM meetings WHERE id=?", (uid,))
+                copy.execute("VACUUM")
+            except sqlite3.Error:
+                pass
+            finally:
+                copy.close()
+
+    def _forget_answers(self, uid):
+        """Answers about the meeting itself, and answers about a folder or everything that quote it."""
+        self.db.execute("DELETE FROM questions WHERE meeting=? OR instr(sources, ?)", (uid, uid))
 
     def _index(self, uid):
-        self.db.execute("DELETE FROM search WHERE meeting=?", (uid,))
-        row = self.db.execute("SELECT title, notes, jottings FROM meetings WHERE id=?", (uid,)).fetchone()
-        if not row:
-            return
-        self.db.execute("INSERT INTO search VALUES (?,?,?,?)",
-                        (uid, "notes", 0, "\n".join(filter(None, (row["title"], row["notes"], row["jottings"])))))
-        self.db.execute("INSERT INTO search SELECT meeting,'segment',id,speaker||' '||text FROM segments WHERE meeting=?", (uid,))
+        """Title, notes and own notes. Their row is minus the meeting's number; a transcript line has the number of the line."""
+        row = self.db.execute("SELECT number, title, notes, jottings FROM meetings WHERE id=?", (uid,)).fetchone()
+        self.db.execute("DELETE FROM search WHERE rowid=?", (-row["number"],))
+        self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) VALUES (?,?,'notes',0,?)",
+                        (-row["number"], uid, "\n".join(filter(None, (row["title"], row["notes"], row["jottings"])))))
+
+    def _tidy(self):
+        if not ERASES:
+            self.db.execute("INSERT INTO search(search) VALUES ('optimize')")          # rewrites the index without deleted words
 
     def _write_segments(self, uid, segments):
+        self.db.execute("DELETE FROM search WHERE rowid IN (SELECT id FROM segments WHERE meeting=?)", (uid,))
         self.db.execute("DELETE FROM segments WHERE meeting=?", (uid,))
         self.db.executemany("INSERT INTO segments(meeting,start,end,speaker,text) VALUES (?,?,?,?,?)",
                             [(uid, s["start"], s["end"], s.get("speaker", ""), s["text"]) for s in segments])
+        self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments WHERE meeting=?", (uid,))
         # The flat text column stays in step for scripts and the MCP server.
         self.db.execute("UPDATE meetings SET transcript=? WHERE id=?", (render_transcript(segments), uid))
 
@@ -129,7 +199,7 @@ class Library:
         uid = uuid4().hex
         self.folder(uid).mkdir()
         with self.lock, self.db:
-            self.db.execute("INSERT INTO meetings(id,title,platform,state,folder) VALUES (?,?,?,?,?)",
+            self.db.execute("INSERT INTO meetings(id,title,platform,state,folder,number) VALUES (?,?,?,?,?,(SELECT coalesce(max(number),0)+1 FROM meetings))",
                             (uid, title, platform, state, folder))
             self._index(uid)
         return uid
@@ -140,7 +210,7 @@ class Library:
         return dict(row) if row else None
 
     def update(self, uid, **fields):
-        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform"}
+        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform", "notes_before"}
         if not fields or not fields.keys() <= allowed:
             raise ValueError("unknown field")
         with self.lock, self.db:
@@ -152,12 +222,16 @@ class Library:
         if not self.get(uid):
             return
         with self.lock, self.db:
-            for table in ("segments", "tasks", "quiet", "questions", "roster", "search"):
+            self._forget_answers(uid)
+            self.db.execute("DELETE FROM search WHERE rowid IN (SELECT id FROM segments WHERE meeting=?) OR rowid=-(SELECT number FROM meetings WHERE id=?)", (uid, uid))
+            for table in ("segments", "tasks", "quiet", "roster"):
                 self.db.execute(f"DELETE FROM {table} WHERE meeting=?", (uid,))
             self.db.execute("DELETE FROM meetings WHERE id=?", (uid,))
+            self._tidy()
+        self._forget_in_backups(uid)
         shutil.rmtree(self.folder(uid), ignore_errors=True)
 
-    def list(self, query="", folder=None, limit=500):
+    def list(self, query="", folder=None, limit=-1):
         sql, args = "SELECT id,title,platform,created,folder,duration,state,notes,length(transcript) AS spoken FROM meetings", []
         where = []
         if query.strip():
@@ -179,10 +253,6 @@ class Library:
         with self.lock:
             return [r[0] for r in self.db.execute("SELECT DISTINCT folder FROM meetings WHERE folder<>'' ORDER BY folder COLLATE NOCASE")]
 
-    def interrupted(self):
-        with self.lock:
-            return [r[0] for r in self.db.execute("SELECT id FROM meetings WHERE state='recording'")]
-
     # Transcript --------------------------------------------------------------
 
     def segments(self, uid):
@@ -193,17 +263,36 @@ class Library:
     def set_segments(self, uid, segments):
         with self.lock, self.db:
             self._write_segments(uid, sorted(segments, key=lambda s: s["start"]))
-            self._index(uid)
-
-    def add_segment(self, uid, segment):
-        self.set_segments(uid, self.segments(uid) + [segment])
 
     def edit_segment(self, uid, segment_id, text):
-        rows = self.segments(uid)
-        for row in rows:
-            if row["id"] == segment_id:
-                row["text"] = text.strip()
-        self.set_segments(uid, [r for r in rows if r["text"]])
+        """Change one line, or remove it when nothing is left. Only this line is touched, so it is quick in long meetings."""
+        text = text.strip()
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM search WHERE rowid IN (SELECT id FROM segments WHERE id=? AND meeting=?)", (segment_id, uid))
+            if text:
+                self.db.execute("UPDATE segments SET text=? WHERE id=? AND meeting=?", (text, segment_id, uid))
+                self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments WHERE id=? AND meeting=?", (segment_id, uid))
+            else:
+                self.db.execute("DELETE FROM segments WHERE id=? AND meeting=?", (segment_id, uid))
+            self.db.execute("UPDATE meetings SET transcript=? WHERE id=?", (render_transcript(self.segments(uid)), uid))
+
+    def replace(self, uid, old, new):
+        """Correct a misheard word everywhere in a meeting. Returns how often it was found."""
+        pattern, count = re.compile(rf"(?<!\w){re.escape(old.strip())}(?!\w)", re.I), 0
+
+        def fix(text):
+            nonlocal count
+            text, n = pattern.subn(lambda _: new.strip(), text)
+            count += n
+            return text
+        row, rows = self.get(uid), self.segments(uid)
+        for line in rows:
+            line["text"] = fix(line["text"])
+        fields = {key: fix(row[key] or "") for key in ("title", "notes", "jottings")}
+        if count:
+            self.set_segments(uid, rows)
+            self.update(uid, **fields)
+        return count
 
     def rename_speaker(self, uid, old, new):
         rows = self.segments(uid)
@@ -220,12 +309,18 @@ class Library:
         """Forget what was said between start and end. The caller silences the audio."""
         rows = self.segments(uid)
         kept = [r for r in rows if r["end"] <= start or r["start"] >= end]
+        words = lambda part: {w for r in part for w in WORD.findall(r["text"].lower()) if len(w) > 3}
+        lost = words(r for r in rows if r not in kept) - words(kept)
+        notes = without(self.get(uid)["notes"] or "", start, end, lost)
         with self.lock, self.db:
             self.db.execute("INSERT INTO quiet VALUES (?,?,?)", (uid, start, end))
             self.db.execute("DELETE FROM tasks WHERE meeting=? AND at>=? AND at<?", (uid, int(start), end))
             self._write_segments(uid, kept)
-            self.db.execute("UPDATE meetings SET stale=1 WHERE id=? AND notes<>''", (uid,))
+            self._forget_answers(uid)
+            self.db.execute("UPDATE meetings SET stale=(notes<>''), notes=?, notes_before='' WHERE id=?", (notes, uid))
             self._index(uid)
+            self._tidy()
+        self._forget_in_backups(uid)
         return len(rows) - len(kept)
 
     # Tasks, questions, people --------------------------------------------------
@@ -266,6 +361,21 @@ class Library:
     def people(self, uid):
         with self.lock:
             return [r[0] for r in self.db.execute("SELECT name FROM roster WHERE meeting=? ORDER BY name COLLATE NOCASE", (uid,))]
+
+    # Voices the user chose to remember --------------------------------------------
+
+    def known_voices(self):
+        """{name: print}. A print is a row of numbers, not sound."""
+        with self.lock:
+            return {r["name"]: list(array("f", r["print"])) for r in self.db.execute("SELECT name, print FROM known_voices ORDER BY name COLLATE NOCASE")}
+
+    def know_voice(self, name, print_):
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO known_voices VALUES (?,?)", (name, array("f", print_).tobytes()))
+
+    def forget_voice(self, name):
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM known_voices WHERE name=?", (name,))
 
     # Retrieval -----------------------------------------------------------------
 
