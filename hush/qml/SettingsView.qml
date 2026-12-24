@@ -11,6 +11,7 @@ Item {
     Label { x: 48; y: 34; text: hush.t.settings; font.pixelSize: Theme.heading; font.weight: Font.Medium; font.letterSpacing: -0.5 }
     Tabs { x: 48; y: 88; names: [hush.t.look, hush.t.general, hush.t.recording_tab, hush.t.models, hush.t.privacy, hush.t.connections]; current: v.tab; onPicked: i => v.tab = i }
     Flickable {
+        acceptedButtons: Qt.NoButton
         anchors { fill: parent; topMargin: 134 }
         contentHeight: pages.height + 40; clip: true
         boundsBehavior: Flickable.StopAtBounds

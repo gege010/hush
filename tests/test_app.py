@@ -1,6 +1,7 @@
 """The real window, driven through the backend, with the models replaced by fakes."""
 import json
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
@@ -8,7 +9,9 @@ from unittest.mock import patch
 import wave
 
 import numpy as np
-from PySide6.QtCore import QMetaObject, QObject, QUrl, qInstallMessageHandler
+from PySide6.QtCore import Q_ARG, QMetaObject, QObject, QPoint, QPointF, Qt, QUrl, qInstallMessageHandler
+from PySide6.QtQuick import QQuickItem
+from PySide6.QtTest import QTest
 import PySide6.QtQuick
 
 from hush import audio, strings
@@ -217,6 +220,66 @@ class AppTests(unittest.TestCase):
             record.assert_called_once_with("", "Zoom")
         self.hush.set("auto_record", False)
         self.hush.seen_call = ""
+
+    def press(self, item, drift=0, x=None):
+        spot = item.mapToScene(QPointF(item.width() / 2 if x is None else x, item.height() / 2)).toPoint()
+        QTest.mousePress(self.window, Qt.LeftButton, Qt.NoModifier, spot)
+        for step in range(1, 5):
+            QTest.mouseMove(self.window, spot + QPoint(drift * step // 4, 0))
+        QTest.mouseRelease(self.window, Qt.LeftButton, Qt.NoModifier, spot + QPoint(drift, 0))
+        QTest.qWait(30)
+
+    def items(self, kind):
+        found, left = [], [self.window.contentItem()]
+        while left:
+            item = left.pop()
+            left += item.childItems()
+            if item.metaObject().className().startswith(kind):
+                found.append(item)
+        return found
+
+    def test_one_press_changes_the_section_even_when_the_pointer_drifts(self):
+        self.window.setProperty("page", "settings")
+        QTest.qWait(400)
+        view = self.items("SettingsView")[0]
+        row = next(i for i in view.childItems() if i.metaObject().className().startswith("Tabs"))
+        tabs = [i for i in row.childItems() if i.width() > 0]
+        for drift in (0, 9, 18):
+            for index in (1, 2, 3, 4, 5, 0):
+                self.press(tabs[index], drift)
+                self.assertEqual(view.property("tab"), index, f"drift {drift}")
+        self.press(tabs[2], x=2)          # beside the word
+        self.assertEqual(view.property("tab"), 2)
+        self.assertTrue(all(abs(a.x() + a.width() - b.x()) < 1 for a, b in zip(tabs, tabs[1:])), "no dead space")
+        view.setProperty("tab", 0)
+
+    def test_back_returns_to_where_you_came_from(self):
+        one, two, gone = (self.hush.lib.new(name) for name in ("Pertama", "Kedua", "Dibuang"))
+        with self.hush.lib.db:
+            self.hush.lib.db.execute("UPDATE meetings SET created='2031-01-01 00:00:00' WHERE id=?", (one,))
+        self.hush.changed.emit()
+        win = self.window
+        QMetaObject.invokeMethod(win, "go", Q_ARG("QVariant", "home"), Q_ARG("QVariant", ""))
+        QTest.qWait(30)
+        cover = next(i for i in self.items("Cover") if i.isVisible() and dict(i.property("m").toVariant() if hasattr(i.property("m"), "toVariant") else i.property("m"))["id"] == one)
+        self.press(cover, 14)
+        self.assertEqual((win.property("page"), self.hush.meeting["id"], win.property("behindName")), ("meeting", one, "Beranda"))
+        self.hush.open(two)
+        QTest.qWait(30)
+        self.hush.open(gone)
+        QTest.qWait(30)
+        self.hush.remove(gone)
+        QTest.qWait(60)
+        QMetaObject.invokeMethod(win, "go", Q_ARG("QVariant", "tasks"), Q_ARG("QVariant", ""))
+        QTest.qWait(30)
+        seen = []
+        while win.property("behindName") and len(seen) < 5:
+            QTest.keyClick(win, Qt.Key_BracketLeft, Qt.ControlModifier) if sys.platform == "darwin" else QTest.keyClick(win, Qt.Key_Left, Qt.AltModifier)
+            QTest.qWait(40)
+            seen.append(self.hush.meeting["title"] if win.property("page") == "meeting" else win.property("page"))
+            if seen[-1] == "home":
+                break
+        self.assertEqual(seen, ["meetings", "Kedua", "Pertama", "home"])
 
     def test_window_place_is_kept_and_damage_is_ignored(self):
         self.hush.set("window", "not json")

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 
 Flickable {
+    acceptedButtons: Qt.NoButton
     id: home
     signal showAll()
     signal setup()

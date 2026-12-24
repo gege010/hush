@@ -391,6 +391,15 @@ class Backend(QObject):
         self.chatChanged.emit()
         self.opened.emit(uid)
 
+    @Slot(str, result=bool)
+    def exists(self, uid):
+        return bool(self.lib.get(uid))
+
+    @Slot(str, result=str)
+    def titleOf(self, uid):
+        row = self.lib.get(uid)
+        return self._row(row)["title"] if row else ""
+
     @Slot(str, float)
     def openAt(self, uid, at):
         if uid != self._uid:

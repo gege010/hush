@@ -50,6 +50,7 @@ T.Popup {
         }
         Rectangle { visible: bar.rows.length > 0; y: 62; width: parent.width; height: 1; color: Theme.rule }
         ListView {
+            acceptedButtons: Qt.NoButton
             id: list
             anchors { fill: parent; topMargin: 69; leftMargin: 8; rightMargin: 8; bottomMargin: 6 }
             model: bar.rows; clip: true; boundsBehavior: Flickable.StopAtBounds
@@ -64,7 +65,7 @@ T.Popup {
                 Label { x: 48; width: parent.width - x - tail.implicitWidth - 30; text: modelData.name; font.pixelSize: Theme.reading; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
                 Label { id: tail; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: modelData.keys || modelData.note || ""; color: Theme.soft; font.pixelSize: Theme.px(13) }
                 HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && bar.awake) list.currentIndex = index }
-                TapHandler { onTapped: bar.choose(index) }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: bar.choose(index) }
             }
         }
     }

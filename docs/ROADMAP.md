@@ -1,12 +1,11 @@
 # Roadmap
 
-Done in 2.0: local notes and Ask, checked citations, off the record, hush the last 30 seconds, hush a part of a saved meeting, live captions, speaker separation, action items across meetings, calendar, call detection, dictation, exports, MCP server, signed webhook, participant names, Indonesian and English.
+In version 1:
 
-Done in 2.1: one frame drawn by Hush, six rooms by day and night, own lamp colour, line styles, reading typefaces and sizes, command bar, meeting covers, marked moments, talk share, one speaker at a time, transcribe again with other choices, 100 languages or a mix, own note styles, web page export, MCP changes with permission, update check.
-
-Done in 2.2: Windows installer and macOS disk image, updates from inside the app, tray and start with Windows, Parakeet beside Whisper, problem log, a third less disk space and a faster start.
-
-Done in 2.3: Linux package, remembered voices, headset changes while recording, long meetings without filling the memory, erased words gone from every copy, correct a word everywhere, bring back earlier notes, ticked tasks survive a rewrite, recordings that expire, recording that starts by itself.
+- Local notes and Ask, checked citations, off the record, hush the last 30 seconds, hush a part of a saved meeting, live captions, speaker separation, action items across meetings, calendar, call detection, dictation, exports, MCP server, signed webhook, participant names, Indonesian and English.
+- One frame drawn by Hush, six rooms by day and night, own lamp colour, line styles, reading typefaces and sizes, command bar, meeting covers, marked moments, talk share, one speaker at a time, transcribe again with other choices, 100 languages or a mix, own note styles, web page export, MCP changes with permission, update check.
+- Windows installer and macOS disk image, updates from inside the app, tray and start with Windows, Parakeet beside Whisper, problem log, a third less disk space and a faster start.
+- Linux package, remembered voices, headset changes while recording, long meetings without filling the memory, erased words gone from every copy, correct a word everywhere, bring back earlier notes, ticked tasks survive a rewrite, recordings that expire, recording that starts by itself.
 
 Next, roughly in order:
 

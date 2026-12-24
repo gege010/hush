@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Templates as T
 
 Flickable {
+    acceptedButtons: Qt.NoButton
     id: flick
     property alias text: edit.text
     property string hint: ""

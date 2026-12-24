@@ -36,6 +36,7 @@ T.AbstractButton {
         contentItem: Item {
           Field { id: find; visible: p.long_; width: parent.width; icon_: "search"; placeholderText: hush.t.find_option; onTextChanged: { p.filter = text; list.currentIndex = 0 } Keys.onDownPressed: list.forceActiveFocus(); onAccepted: if (p.rows.length) { p.picked(p.rows[0].id); menu.close() } }
           ListView {
+              acceptedButtons: Qt.NoButton
             id: list
             anchors { fill: parent; topMargin: p.long_ ? 44 : 0 }
             model: p.rows

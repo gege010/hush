@@ -42,6 +42,7 @@ Item {
             Label { text: hush.t.live_transcript; font.weight: Font.DemiBold; color: Theme.soft }
             Label { visible: !hush.lines.length; width: parent.width; wrapMode: Text.Wrap; color: Theme.soft; font.pixelSize: Theme.reading; lineHeight: 1.35; text: rec.r.live ? hush.t.live_wait : hush.t.live_off }
             ListView {
+                acceptedButtons: Qt.NoButton
                 id: lines
                 width: parent.width; height: parent.height - 32
                 model: hush.lines; clip: true; spacing: 12

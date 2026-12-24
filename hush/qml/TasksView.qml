@@ -18,6 +18,7 @@ Item {
     }
     Seg { visible: view.owners.length > 1; x: 48; y: 88; options: [{ id: "", name: hush.t.everyone }].concat(view.owners.slice(0, 6).map(o => ({ id: o, name: o }))); value: view.who; onPicked: id => view.who = id }
     ListView {
+        acceptedButtons: Qt.NoButton
         anchors { fill: parent; topMargin: view.owners.length > 1 ? 138 : 96; leftMargin: 34; rightMargin: 34 }
         model: view.rows
         clip: true

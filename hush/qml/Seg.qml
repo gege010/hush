@@ -32,7 +32,7 @@ Rectangle {
                 Rectangle { anchors.fill: parent; radius: 15; color: "transparent"; border { width: parent.activeFocus ? 2 : 0; color: Theme.lamp } }
                 Label { id: word; anchors.centerIn: parent; text: modelData.name; font.weight: Font.DemiBold; color: seg.at === index ? Theme.ink : Theme.soft }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: seg.picked(modelData.id) }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: seg.picked(modelData.id) }
             }
         }
     }

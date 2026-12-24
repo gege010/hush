@@ -21,6 +21,7 @@ Item {
         Btn { icon_: "plus"; tip: hush.t.blank; onClicked: hush.blank(); anchors.verticalCenter: parent.verticalCenter }
     }
     GridView {
+        acceptedButtons: Qt.NoButton
         id: grid
         visible: view.shelf
         anchors { fill: parent; topMargin: 96; leftMargin: 38; rightMargin: 30 }
@@ -32,6 +33,7 @@ Item {
         delegate: Item { width: grid.cellWidth; height: grid.cellHeight; Cover { x: 10; y: 4; width: parent.width - 20; m: modelData } }
     }
     ListView {
+        acceptedButtons: Qt.NoButton
         visible: !view.shelf
         anchors { fill: parent; topMargin: 90; leftMargin: 34; rightMargin: 34 }
         model: visible ? view.rows : []

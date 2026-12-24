@@ -4,11 +4,11 @@ TEXT = {
     "home": ("Beranda", "Home"), "all_meetings": ("Semua rapat", "All meetings"), "tasks": ("Tindak lanjut", "Action items"),
     "ask_all": ("Tanya", "Ask"), "settings": ("Pengaturan", "Settings"), "folders": ("Folder", "Folders"), "search": ("Cari rapat", "Search meetings"),
     "record": ("Mulai rekam", "Start recording"), "import": ("Impor file", "Import a file"), "blank": ("Catatan kosong", "Blank note"),
-    "back_to_recording": ("Kembali ke rekaman", "Back to recording"),
+    "back": ("Kembali", "Back"), "back_to": ("Kembali ke {0}", "Back to {0}"), "back_to_recording": ("Kembali ke rekaman", "Back to recording"),
     # home
     "quiet_title": ("Hening.", "Quiet."),
     "quiet_body": ("Tidak ada yang direkam. Sentuh garisnya, lalu dengarkan ia kembali diam.", "Nothing is being recorded. Touch the line and watch it settle."),
-    "upcoming": ("Berikutnya", "Coming up"), "recent": ("Terakhir", "Recent"), "see_all": ("Lihat semua", "See all"),
+    "upcoming": ("Berikutnya", "Coming up"), "recent": ("Rapat terbaru", "Latest meetings"), "see_all": ("Lihat semua rapat", "See all meetings"),
     "join_record": ("Gabung dan rekam", "Join and record"), "empty_home": ("Rapat pertama Anda akan muncul di sini.", "Your first meeting will appear here."),
     "empty_search": ("Tidak ada rapat yang cocok.", "No meetings match."), "today": ("Hari ini", "Today"), "yesterday": ("Kemarin", "Yesterday"),
     "paste_link": ("Tempel tautan rapat", "Paste a meeting link"),

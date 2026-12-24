@@ -31,7 +31,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 | File | Job |
 | --- | --- |
 | `hush/backend.py` | The only object QML talks to (`hush`). Background jobs, settings, meeting life cycle |
-| `hush/library.py` | SQLite, search, migration from version 1 |
+| `hush/library.py` | SQLite, search, migration from the earlier app |
 | `hush/audio.py` | Recording, off the record, hush back, import, waveform |
 | `hush/speech.py`, `voices.py` | Whisper and Parakeet, live captions, echo removal, who spoke |
 | `hush/engine.py`, `hardware.py`, `catalog.py` | llama-server life cycle with GPU fallback, model choice, pinned downloads |
@@ -60,13 +60,15 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - Never read a whole recording into memory: `audio.sound` maps the file and `speech.transcribe_long` works in parts of about ten minutes.
 - The search index finds rows by number: a transcript line has its own id, a meeting's notes have minus `meetings.number`.
 - Whisper segment times stretch over skipped silence. Use word times.
+- Clickable things are `T.AbstractButton`, or a `TapHandler` with `ReleaseWithinBounds`. The default policy drops a click when the pointer drifts 10 px, which touchpads do. Scroll areas have `acceptedButtons: Qt.NoButton` for the same reason.
+- `Main.qml` keeps the way back in `trail`. Change pages through `win.go`, `win.page` or `hush.open` and it follows by itself.
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
 - `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.
 - Closing the window only hides it. To end Hush use `QGuiApplication.exit()`: `quit()` asks the window, which refuses.
 - In `Main.qml` an `id` wins over a window function with the same name. Write `win.hide()`, not `hide()`.
 - `av` and `huggingface_hub` are replaced by empty modules in `speech.py` and are not shipped. Decode with `audio.decode`.
-- A release: raise `__version__`, push a tag `vX.Y.Z`. GitHub builds, installs, updates and uninstalls it for real, then leaves a draft release. The in-app update only sees published releases.
-- The library folder is still called `Hush Studio` so version 1 users keep their meetings.
+- The version stays 1.0.0. Change `__version__`, tag or publish only when the owner asks for it in words. A tag `vX.Y.Z` starts a release: GitHub builds, installs, updates and uninstalls it for real, then leaves a draft release. The in-app update only sees published releases.
+- The library folder is still called `Hush Studio` so people who used the earlier app keep their meetings.
 
-`docs/ROADMAP.md` lists what is next. `.arsip/` is the owner's private archive of version 1: ignored by git, never a source to import from.
+`docs/ROADMAP.md` lists what is next. `.arsip/` is the owner's private archive of the earlier app: ignored by git, never a source to import from.

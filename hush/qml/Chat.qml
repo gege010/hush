@@ -10,6 +10,7 @@ Item {
     function focusField() { field.forceActiveFocus() }
     function send(q) { if (q.trim() && !busy) { hush.ask(q); field.text = "" } }
     ListView {
+        acceptedButtons: Qt.NoButton
         id: list
         anchors { fill: parent; bottomMargin: 66; leftMargin: chat.side; rightMargin: chat.side }
         model: hush.chat
@@ -41,7 +42,7 @@ Item {
                         width: Math.min(entry.width, chip.implicitWidth + 24); height: 30; radius: 15; color: over.hovered ? Theme.glow : Qt.alpha(Theme.ink, 0.05)
                         Label { id: chip; x: 12; width: parent.width - 24; anchors.verticalCenter: parent.verticalCenter; font.pixelSize: Theme.px(13); text: (index + 1) + "   " + modelData.title + (modelData.label ? "  " + modelData.label : "") }
                         HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: entry.go(index) }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: entry.go(index) }
                     }
                 }
             }

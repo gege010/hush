@@ -40,7 +40,7 @@ Column {
                     HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) mini.pluck(mini.width * 0.35, 0.22) }
                 }
                 Label { y: 121; x: 2; text: hush.t["room_" + modelData]; font.weight: card.on ? Font.DemiBold : Font.Medium; color: card.on ? Theme.lamp : Theme.ink }
-                TapHandler { onTapped: hush.set("room", modelData) }
+                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: hush.set("room", modelData) }
             }
         }
     }
@@ -85,7 +85,7 @@ Column {
                     QuietLine { id: sample; x: 8; y: 6; width: 88; height: 40; weight: 2; style: modelData; touch: true }
                     Label { anchors.horizontalCenter: parent.horizontalCenter; y: 49; text: hush.t["line_" + modelData]; font.pixelSize: Theme.px(13); font.weight: Font.DemiBold; color: kind.on ? Theme.lamp : Theme.soft }
                     HoverHandler { cursorShape: Qt.PointingHandCursor; onHoveredChanged: if (hovered) sample.pluck(20, 0.3) }
-                    TapHandler { onTapped: { hush.set("line", modelData); sample.pluck(20, 0.4) } }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { hush.set("line", modelData); sample.pluck(20, 0.4) } }
                 }
             }
         }

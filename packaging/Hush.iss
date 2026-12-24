@@ -1,4 +1,4 @@
-; The Windows installer. Build dist/Hush first, then: iscc /DVersion=2.2.0 packaging\Hush.iss
+; The Windows installer. Build dist/Hush first, then: iscc /DVersion=1.0.0 packaging\Hush.iss
 ; It installs for one person, so Windows never asks for an administrator.
 #ifndef Version
   #define Version "0.0.0"

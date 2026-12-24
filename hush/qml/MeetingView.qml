@@ -109,6 +109,7 @@ Item {
         readonly property int half: v.aside ? Math.round(width * v.cut) : width
         // Notes -----------------------------------------------------------
         Flickable {
+            acceptedButtons: Qt.NoButton
             id: page
             visible: !v.editing
             x: v.aside ? 48 : Math.max(48, (parent.width - 760) / 2); width: Math.min(760, split.half - 72); height: parent.height
@@ -199,6 +200,7 @@ Item {
             x: split.half + 1; width: parent.width - x; height: parent.height
             Tabs { id: tabs; x: 24; names: [hush.t.transcript, hush.t.ask, hush.t.people]; current: v.panel; onPicked: i => v.panel = i }
             ListView {
+                acceptedButtons: Qt.NoButton
                 id: lines
                 visible: v.panel === 0
                 anchors { fill: parent; topMargin: 44; leftMargin: 12; rightMargin: 12 }
@@ -217,11 +219,11 @@ Item {
                     color: v.spokenLine === index ? Theme.glow : over.hovered ? Qt.alpha(Theme.ink, 0.04) : "transparent"
                     Label { id: name; visible: line.opens && !!modelData.speaker; x: 12; y: 9; text: modelData.speaker; color: Theme.voice(modelData.voice); font.weight: Font.DemiBold; font.pixelSize: Theme.px(13)
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: { rename.old = modelData.speaker; newName.text = modelData.speaker; rename.open() } } }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { rename.old = modelData.speaker; newName.text = modelData.speaker; rename.open() } } }
                     Label { x: 12; y: words2.y + 2; text: modelData.clock; color: Theme.soft; font.pixelSize: Theme.px(12) }
                     Label { id: words2; x: 58; y: name.visible ? 28 : 7; width: parent.width - x - 14; text: modelData.text; wrapMode: Text.Wrap; font.pixelSize: Theme.reading; lineHeight: 1.35 }
                     HoverHandler { id: over }
-                    TapHandler { onTapped: { v.seek(modelData.start); if (v.m.has_audio) v.play() } }
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { v.seek(modelData.start); if (v.m.has_audio) v.play() } }
                     Rectangle {
                         visible: over.hovered; anchors { right: parent.right; rightMargin: 4; top: parent.top; topMargin: 2 } width: 64; height: 30; radius: 15; color: Theme.lift; border.color: Theme.rule
                         Row { anchors.centerIn: parent
@@ -243,7 +245,7 @@ Item {
                         Label { text: modelData.name; font.pixelSize: Theme.reading; font.weight: Font.DemiBold; width: parent.width - 60 }
                         Label { anchors.right: parent.right; text: Math.round(modelData.part * 100) + "%"; color: Theme.soft }
                         Rectangle { y: 27; width: parent.width; height: 4; radius: 2; color: Theme.rule; Rectangle { width: parent.width * modelData.part; height: 4; radius: 2; color: Theme.voice(modelData.voice) } }
-                        TapHandler { onTapped: { rename.old = modelData.name; newName.text = modelData.name; rename.open() } }
+                        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: { rename.old = modelData.name; newName.text = modelData.name; rename.open() } }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }

@@ -126,7 +126,7 @@ class Library:
         self._third(backup=False)
 
     def _third(self, backup=True):
-        """Version 2.3: notes can be brought back, voices can be remembered, deleted text leaves no trace, and the search
+        """Third layout: notes can be brought back, voices can be remembered, deleted text leaves no trace, and the search
         index finds its own rows by number, so saving stays quick however large the library is."""
         if backup:
             copy = self.root / "library.v2-backup.sqlite3"
