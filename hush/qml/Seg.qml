@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Templates as T
 
 // A few choices side by side; the marker slides to the chosen one. options: [{id, name}]
 Rectangle {
@@ -21,18 +22,18 @@ Rectangle {
         Repeater {
             id: cells
             model: seg.options
-            Item {
+            T.AbstractButton {
+                id: cell
+                hoverEnabled: true; focusPolicy: Qt.StrongFocus
+                onClicked: seg.picked(modelData.id)
                 width: word.implicitWidth + 28; height: 30
-                activeFocusOnTab: true
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: modelData.name
                 Accessible.checked: seg.at === index
-                Keys.onSpacePressed: seg.picked(modelData.id)
                 Keys.onReturnPressed: seg.picked(modelData.id)
-                Rectangle { anchors.fill: parent; radius: 15; color: "transparent"; border { width: parent.activeFocus ? 2 : 0; color: Theme.lamp } }
-                Label { id: word; anchors.centerIn: parent; text: modelData.name; font.weight: Font.DemiBold; color: seg.at === index ? Theme.ink : Theme.soft }
+                Rectangle { anchors.fill: parent; radius: 15; color: "transparent"; border { width: cell.visualFocus ? 2 : 0; color: Theme.lamp } }
+                Label { id: word; anchors.centerIn: parent; text: modelData.name; font.weight: Font.DemiBold; color: seg.at === index || cell.hovered ? Theme.ink : Theme.soft; Behavior on color { ColorAnimation { duration: Theme.quick } } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: seg.picked(modelData.id) }
             }
         }
     }

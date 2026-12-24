@@ -61,7 +61,10 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - The search index finds rows by number: a transcript line has its own id, a meeting's notes have minus `meetings.number`.
 - Whisper segment times stretch over skipped silence. Use word times.
 - Clickable things are `T.AbstractButton`, or a `TapHandler` with `ReleaseWithinBounds`. The default policy drops a click when the pointer drifts 10 px, which touchpads do. Scroll areas have `acceptedButtons: Qt.NoButton` for the same reason.
-- `Main.qml` keeps the way back in `trail`. Change pages through `win.go`, `win.page` or `hush.open` and it follows by itself.
+- `Main.qml` keeps the way back in `trail` and the way forward in `undone`. Change pages through `win.go`, `win.page` or `hush.open` and both follow by themselves.
+- Moving the window belongs to the empty part of the top bar only. After `startSystemMove` Hush never hears the button go up, so a control inside a drag area loses clicks and stays lit.
+- A group of choices has one highlight, `Plate.qml`, that glides to the item. Do not give each row its own background. In the command bar the pointer counts only when its position changed.
+- The offscreen platform gives the keyboard to the recording pill. A test that types calls `window.requestActivate()` first.
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
 - `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.

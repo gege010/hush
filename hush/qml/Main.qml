@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Window
+import QtQuick.Templates as T
 import Qt.labs.platform as Native
 
 Window {
@@ -27,26 +28,37 @@ Window {
         if (name === "ask") { hush.setScope(folder ? "folder:" + folder : "*"); ask.focusField() }
         page = name
     }
-    // The way back ----------------------------------------------------------
+    // The way back and forward -----------------------------------------------
     property var trail: []
+    property var undone: []          // pages left with back, nearest last
     property var here: ({ page: "home", folder: "", uid: "" })
-    readonly property var behind: { hush.meetings; hush.recording; return trail.filter(p => p.page !== "setup" && (p.page !== "record" || hush.recording.on) && (!p.uid || hush.exists(p.uid))) }
-    readonly property string behindName: { const p = behind[behind.length - 1]; return !p ? "" : p.page === "home" ? hush.t.home : p.page === "tasks" ? hush.t.tasks : p.page === "ask" ? hush.t.ask_all : p.page === "settings" ? hush.t.settings : p.page === "record" ? hush.t.recording : p.page === "meetings" ? p.folder || hush.t.all_meetings : hush.titleOf(p.uid) }
+    readonly property var behind: { hush.meetings; hush.recording; return trail.filter(there) }
+    readonly property var ahead: { hush.meetings; hush.recording; return undone.filter(there) }
+    readonly property string behindName: nameOf(behind[behind.length - 1])
+    readonly property string aheadName: nameOf(ahead[ahead.length - 1])
+    function there(p) { return p.page !== "setup" && (p.page !== "record" || hush.recording.on) && (!p.uid || hush.exists(p.uid)) }
+    function nameOf(p) { return !p ? "" : p.page === "home" ? hush.t.home : p.page === "tasks" ? hush.t.tasks : p.page === "ask" ? hush.t.ask_all : p.page === "settings" ? hush.t.settings : p.page === "record" ? hush.t.recording : p.page === "meetings" ? p.folder || hush.t.all_meetings : hush.titleOf(p.uid) }
     function note() {
         const now = { page: page, folder: page === "meetings" || page === "ask" ? folder : "", uid: page === "meeting" ? hush.meeting.id || "" : "" }
         if (now.page === here.page && now.folder === here.folder && now.uid === here.uid) return
         trail = trail.concat([here]).slice(-50)
+        undone = []
         here = now
     }
+    function visit(p) { here = p; if (p.uid) hush.open(p.uid); else go(p.page, p.folder) }
     function back() {
         if (!behind.length) return
         const to = behind[behind.length - 1]
-        trail = behind.slice(0, -1); here = to
-        if (to.uid) hush.open(to.uid); else go(to.page, to.folder)
+        undone = ahead.concat([here]); trail = behind.slice(0, -1); visit(to)
+    }
+    function next() {
+        if (!ahead.length) return
+        const to = ahead[ahead.length - 1]
+        trail = behind.concat([here]); undone = ahead.slice(0, -1); visit(to)
     }
     onFolderChanged: Qt.callLater(note)
     function full() { visibility === Window.Maximized ? showNormal() : showMaximized() }
-    onPageChanged: { if (!Theme.still) arrive.restart(); Qt.callLater(note) }
+    onPageChanged: { command.close(); if (!Theme.still) arrive.restart(); Qt.callLater(note) }
     onActiveChanged: if (active) hush.refresh()
     Component.onCompleted: { restorePlace(); if (!hush.setup.ready && !hush.settings.setup_seen) page = "setup" }
     onClosing: e => {
@@ -98,50 +110,65 @@ Window {
     Shortcut { sequence: "Ctrl+O"; onActivated: picker.open() }
     Shortcut { sequence: "Ctrl+B"; onActivated: hush.set("slim", !win.slim) }
     Shortcut { sequence: win.mac ? "Ctrl+[" : "Alt+Left"; onActivated: win.back() }
+    Shortcut { sequence: win.mac ? "Ctrl+]" : "Alt+Right"; onActivated: win.next() }
+    Shortcut { sequence: "Ctrl+1"; onActivated: win.go("home") }
+    Shortcut { sequence: "Ctrl+2"; onActivated: win.go("meetings") }
+    Shortcut { sequence: "Ctrl+3"; onActivated: win.go("tasks") }
+    Shortcut { sequence: "Ctrl+4"; onActivated: win.go("ask") }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.go("settings") }
     Shortcut { sequence: "Ctrl+M"; enabled: hush.recording.on; onActivated: { win.go("record"); recordView.mark() } }
     Shortcut { sequence: "Ctrl+Shift+O"; enabled: hush.recording.on; onActivated: hush.toggleOffRecord() }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: hush.recording.on; onActivated: hush.hushBack() }
 
-    // The back button of a mouse. It lies on top of everything and lets every other button through.
-    MouseArea { anchors.fill: parent; z: 9; acceptedButtons: Qt.BackButton; onClicked: win.back() }
+    // The back and forward buttons of a mouse. This lies on top of everything and lets every other button through.
+    MouseArea { anchors.fill: parent; z: 9; acceptedButtons: Qt.BackButton | Qt.ForwardButton; onClicked: m => m.button === Qt.BackButton ? win.back() : win.next() }
 
     // The frame --------------------------------------------------------------
     Item {
         id: top
         width: parent.width; height: Theme.bar
-        DragHandler { target: null; onActiveChanged: if (active) win.startSystemMove() }
-        TapHandler { onDoubleTapped: win.full() }
+        // Moving the window belongs to the empty part of the bar. It lies under the controls, so a press that drifts on
+        // one of them stays a click: once Windows moves a window, Hush never hears that the button was let go.
+        MouseArea {
+            anchors.fill: parent
+            property point from
+            onPressed: m => from = Qt.point(m.x, m.y)
+            onPositionChanged: m => { if (pressed && Math.abs(m.x - from.x) + Math.abs(m.y - from.y) > 5) win.startSystemMove() }
+            onDoubleClicked: win.full()
+        }
         Row {
             x: win.mac ? 84 : 18; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 2; spacing: 10
             Image { source: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><rect x="8" y="8" width="240" height="240" rx="58" fill="' + Theme.lamp + '"/><path d="M44 128C52 128 54 66 66 66S80 190 93 190 107 88 119 88 131 154 142 154 152 128 164 128H212" fill="none" stroke="' + Theme.lampInk + '" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/></svg>'); sourceSize: Qt.size(48, 48); width: 24; height: 24; anchors.verticalCenter: parent.verticalCenter }
             Label { visible: !win.slim; text: "Hush"; font.pixelSize: 17; font.weight: Font.DemiBold; font.letterSpacing: -0.3; anchors.verticalCenter: parent.verticalCenter }
         }
-        Btn {
-            readonly property int room_: seek.x - x - 12
-            visible: win.behind.length > 0
+        Row {
+            visible: win.page !== "setup"
             x: Math.max(side.width, win.mac ? 150 : 0) + 4; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 1
-            icon_: "back"; text: words_.implicitWidth + 60 < room_ ? win.behindName : hush.t.back
-            tip: text === win.behindName ? "" : hush.t.back_to.replace("{0}", win.behindName); Accessible.name: hush.t.back_to.replace("{0}", win.behindName)
-            onClicked: win.back()
-            Label { id: words_; visible: false; text: win.behindName; font.weight: Font.DemiBold }
+            Btn { objectName: "back"; icon_: "back"; enabled: win.behind.length > 0; tip: enabled ? hush.t.back_to.replace("{0}", win.behindName) : ""; Accessible.name: tip || hush.t.back; onClicked: win.back() }
+            Btn { objectName: "next"; icon_: "next"; enabled: win.ahead.length > 0; tip: enabled ? hush.t.next_to.replace("{0}", win.aheadName) : ""; Accessible.name: tip || hush.t.next; onClicked: win.next() }
         }
-        Rectangle {
+        T.AbstractButton {
             id: seek
             anchors { horizontalCenter: parent.horizontalCenter; horizontalCenterOffset: side.width / 2 - 60; verticalCenter: parent.verticalCenter; verticalCenterOffset: 1 }
-            width: Math.min(420, parent.width - side.width - 330); height: 30; radius: 15
-            color: over.hovered ? Theme.lift : Qt.alpha(Theme.lift, Theme.dark ? 0.55 : 0.6)
-            Behavior on color { ColorAnimation { duration: Theme.quick } }
-            activeFocusOnTab: true
-            border { width: activeFocus ? 2 : 0; color: Theme.lamp }
-            Accessible.role: Accessible.Button
+            width: Math.min(420, parent.width - side.width - 330); height: 32
+            hoverEnabled: true
+            focusPolicy: Qt.TabFocus
             Accessible.name: hush.t.command
+            onPressed: command.open()
+            onClicked: command.open()
             Keys.onReturnPressed: command.open()
-            Icon { name: "search"; size: 15; tint: Theme.soft; x: 12; anchors.verticalCenter: parent.verticalCenter }
-            Label { x: 34; width: parent.width - 90; text: hush.t.command; color: Theme.soft; font.pixelSize: Theme.px(13); anchors.verticalCenter: parent.verticalCenter }
-            Label { anchors { right: parent.right; rightMargin: 13; verticalCenter: parent.verticalCenter } text: win.mac ? "⌘K" : "Ctrl K"; color: Theme.soft; font.pixelSize: Theme.px(12) }
-            HoverHandler { id: over; cursorShape: Qt.PointingHandCursor }
-            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: command.open() }
+            background: Rectangle {
+                radius: 16; color: seek.hovered || command.opened ? Theme.lift : Qt.alpha(Theme.lift, Theme.dark ? 0.55 : 0.6)
+                border { width: seek.visualFocus ? 2 : 1; color: seek.visualFocus ? Theme.lamp : seek.hovered ? Qt.alpha(Theme.lamp, 0.45) : "transparent" }
+                Behavior on color { ColorAnimation { duration: Theme.quick } }
+                Behavior on border.color { ColorAnimation { duration: Theme.quick } }
+            }
+            contentItem: Item {
+                Icon { name: "search"; size: 15; tint: seek.hovered ? Theme.lamp : Theme.soft; x: 12; anchors.verticalCenter: parent.verticalCenter }
+                Label { x: 34; width: parent.width - 90; text: hush.t.command; color: seek.hovered ? Theme.ink : Theme.soft; font.pixelSize: Theme.px(13); anchors.verticalCenter: parent.verticalCenter }
+                Label { anchors { right: parent.right; rightMargin: 13; verticalCenter: parent.verticalCenter } text: win.mac ? "⌘K" : "Ctrl K"; color: Theme.soft; font.pixelSize: Theme.px(12) }
+            }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
         }
         Row {
             anchors.right: parent.right
@@ -154,27 +181,43 @@ Window {
     }
     Item {
         id: side
+        property Item hot: null
+        property Item at: null
         width: win.slim ? 64 : 218; y: Theme.bar; height: parent.height - y
+        HoverHandler { onHoveredChanged: if (!hovered) side.hot = null }
+        Plate { to: side.at; radius: 10; color: Theme.lift }
+        Plate { to: side.hot && !side.hot.on ? side.hot : null; radius: 10; color: Theme.wash }
         Behavior on width { NumberAnimation { duration: Theme.still ? 0 : 200; easing.type: Easing.OutCubic } }
         Column {
             x: 10; y: 10; width: parent.width - 20; spacing: 2
-            NavRow { slim: win.slim; text: hush.t.home; icon_: "home"; on: win.page === "home"; onClicked: win.go("home") }
-            NavRow { slim: win.slim; text: hush.t.all_meetings; icon_: "list"; on: win.page === "meetings" && !win.folder || win.page === "meeting" && hush.folders.indexOf(hush.meeting.folder) < 0; onClicked: win.go("meetings") }
-            NavRow { slim: win.slim; text: hush.t.tasks; icon_: "tasks"; on: win.page === "tasks"; count: hush.tasks.filter(t => !t.done).length; onClicked: win.go("tasks") }
-            NavRow { slim: win.slim; text: hush.t.ask_all; icon_: "ask"; on: win.page === "ask"; onClicked: win.go("ask") }
+            NavRow { group: side; slim: win.slim; text: hush.t.home; icon_: "home"; on: win.page === "home"; onClicked: win.go("home") }
+            NavRow { group: side; slim: win.slim; text: hush.t.all_meetings; icon_: "list"; on: win.page === "meetings" && !win.folder || win.page === "meeting" && hush.folders.indexOf(hush.meeting.folder) < 0; onClicked: win.go("meetings") }
+            NavRow { group: side; slim: win.slim; text: hush.t.tasks; icon_: "tasks"; on: win.page === "tasks"; count: hush.tasks.filter(t => !t.done).length; onClicked: win.go("tasks") }
+            NavRow { group: side; slim: win.slim; text: hush.t.ask_all; icon_: "ask"; on: win.page === "ask"; onClicked: win.go("ask") }
             Label { visible: hush.folders.length > 0 && !win.slim; text: hush.t.folders; color: Theme.soft; font.pixelSize: Theme.px(13); x: 11; topPadding: 20; bottomPadding: 6 }
             Item { visible: hush.folders.length > 0 && win.slim; width: 1; height: 16 }
-            Repeater { model: hush.folders; NavRow { slim: win.slim; text: modelData; icon_: "folder"; on: win.page === "meetings" && win.folder === modelData || win.page === "meeting" && hush.meeting.folder === modelData; onClicked: win.go("meetings", modelData) } }
+            Repeater { model: hush.folders; NavRow { group: side; slim: win.slim; text: modelData; icon_: "folder"; on: win.page === "meetings" && win.folder === modelData || win.page === "meeting" && hush.meeting.folder === modelData; onClicked: win.go("meetings", modelData) } }
         }
         Column {
             x: 10; width: parent.width - 20; anchors.bottom: parent.bottom; anchors.bottomMargin: 12; spacing: 6
-            Rectangle {
-                visible: hush.recording.on && win.page !== "record"
-                width: parent.width; height: win.slim ? 44 : 78; radius: 14; color: Theme.lift
-                QuietLine { x: win.slim ? 6 : 12; y: 6; width: parent.width - 2 * x; height: 32; weight: 2; running: parent.visible; level: hush.level; off: win.off }
-                Label { visible: !win.slim; x: 14; y: 47; text: hush.elapsed; font.weight: Font.DemiBold }
-                Label { visible: !win.slim; anchors.right: parent.right; anchors.rightMargin: 14; y: 48; width: Math.min(implicitWidth, parent.width - 74); text: hush.t.back_to_recording; color: Theme.lamp; font.pixelSize: Theme.px(13) }
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: win.go("record") }
+            T.AbstractButton {
+                id: tape
+                readonly property bool on: win.page === "record"
+                visible: !!hush.recording.on
+                width: parent.width; height: win.slim ? 44 : 78
+                hoverEnabled: true; focusPolicy: Qt.StrongFocus
+                text: hush.t.back_to_recording
+                Accessible.name: text
+                onClicked: win.go("record")
+                Keys.onReturnPressed: clicked()
+                background: Rectangle { radius: 14; color: tape.hovered && !tape.on ? Theme.glow : Theme.lift; border { width: tape.on || tape.visualFocus ? 2 : 0; color: Theme.lamp } Behavior on color { ColorAnimation { duration: Theme.quick } } }
+                contentItem: Item {
+                    QuietLine { x: win.slim ? 6 : 12; y: 6; width: parent.width - 2 * x; height: 32; weight: 2; running: tape.visible && !hush.recording.paused; level: hush.level; off: win.off }
+                    Label { visible: !win.slim; x: 14; y: 47; text: hush.elapsed; font.weight: Font.DemiBold }
+                    Label { visible: !win.slim; anchors.right: parent.right; anchors.rightMargin: 14; y: 48; width: Math.min(implicitWidth, parent.width - 74); text: tape.on ? hush.t.recording : hush.t.back_to_recording; color: tape.on ? Theme.soft : Theme.lamp; font.pixelSize: Theme.px(13) }
+                }
+                scale: down ? 0.98 : 1
+                Behavior on scale { NumberAnimation { duration: Theme.still ? 0 : 90 } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
             Rectangle {
@@ -185,7 +228,7 @@ Window {
                     text: win.slim ? "" : hush.update.state === "loading" ? hush.t.update_loading.replace("{0}", Math.round(hush.update.progress * 100)) : hush.t.update_now; tone: Theme.lamp; onClicked: hush.installUpdate() }
             }
             Btn { visible: !hush.recording.on && win.page !== "home"; width: parent.width; kind: "filled"; icon_: "mic"; implicitHeight: 40; text: win.slim ? "" : hush.t.record; tip: win.slim ? hush.t.record : ""; onClicked: hush.record("", "") }
-            NavRow { slim: win.slim; text: hush.t.settings; icon_: "settings"; on: win.page === "settings"; onClicked: win.go("settings") }
+            NavRow { group: side; slim: win.slim; text: hush.t.settings; icon_: "settings"; on: win.page === "settings"; onClicked: win.go("settings") }
         }
     }
     // The page lies on the frame ------------------------------------------------
@@ -199,8 +242,8 @@ Window {
             width: parent.width; height: parent.height
             ParallelAnimation {
                 id: arrive
-                NumberAnimation { target: content; property: "opacity"; from: 0.2; to: 1; duration: 170 }
-                NumberAnimation { target: content; property: "y"; from: 7; to: 0; duration: 210; easing.type: Easing.OutCubic }
+                NumberAnimation { target: content; property: "opacity"; from: 0.55; to: 1; duration: 150 }
+                NumberAnimation { target: content; property: "y"; from: 5; to: 0; duration: 190; easing.type: Easing.OutCubic }
             }
             HomeView { anchors.fill: parent; visible: win.page === "home"; onShowAll: win.go("meetings"); onSetup: win.go("setup"); onImportFile: picker.open() }
             MeetingsView { id: meetings; anchors.fill: parent; visible: win.page === "meetings"; folder: win.folder; onImportFile: picker.open(); onAskFolder: win.go("ask", win.folder) }
@@ -219,7 +262,7 @@ Window {
             MeetingView { anchors.fill: parent; visible: win.page === "meeting"; onVisibleChanged: if (!visible) pause(); onGone: if (win.page === "meeting") win.go("meetings") }
             RecordView { id: recordView; anchors.fill: parent; visible: win.page === "record" }
             // Built when first opened, so Hush starts faster.
-            Loader { anchors.fill: parent; visible: win.page === "settings"; property bool seen: false; onVisibleChanged: if (visible) seen = true; active: seen; sourceComponent: SettingsView {} }
+            Loader { id: settings_; anchors.fill: parent; visible: win.page === "settings"; property bool seen: false; onVisibleChanged: if (visible) { asynchronous = false; seen = true } active: seen; asynchronous: true; sourceComponent: SettingsView {} }
             Loader { anchors.fill: parent; visible: win.page === "setup"; property bool seen: false; onVisibleChanged: if (visible) seen = true; active: seen; sourceComponent: SetupView { onLeave: { hush.set("setup_seen", true); win.go("home") } } }
         }
         DropArea {
@@ -270,5 +313,6 @@ Window {
             Native.MenuItem { text: hush.t.quit; onTriggered: win.quit() }
         }
     }
+    Timer { interval: 1500; running: win.visible; onTriggered: settings_.seen = true }
     Pill { mainActive: win.active || win.leaving }
 }

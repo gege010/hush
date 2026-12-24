@@ -7,10 +7,13 @@ Item {
     property int tab: 0
     property var ledger: []
     readonly property var s: hush.settings
-    onTabChanged: if (tab === 4) ledger = hush.ledger()
+    property int was: 0
+    onTabChanged: { if (tab === 4) ledger = hush.ledger(); scroll.contentY = 0; shift.from = tab > was ? 14 : -14; was = tab; if (!Theme.still) turn.restart() }
+    ParallelAnimation { id: turn; NumberAnimation { id: shift; target: slide; property: "x"; to: 0; duration: Theme.glide; easing.type: Easing.OutCubic } NumberAnimation { target: pages; property: "opacity"; from: 0.3; to: 1; duration: Theme.quick } }
     Label { x: 48; y: 34; text: hush.t.settings; font.pixelSize: Theme.heading; font.weight: Font.Medium; font.letterSpacing: -0.5 }
     Tabs { x: 48; y: 88; names: [hush.t.look, hush.t.general, hush.t.recording_tab, hush.t.models, hush.t.privacy, hush.t.connections]; current: v.tab; onPicked: i => v.tab = i }
     Flickable {
+        id: scroll
         acceptedButtons: Qt.NoButton
         anchors { fill: parent; topMargin: 134 }
         contentHeight: pages.height + 40; clip: true
@@ -18,6 +21,7 @@ Item {
         T.ScrollBar.vertical: Bar {}
         Item {
             id: pages
+            transform: Translate { id: slide }
             x: 48; width: Math.min(760, parent.width - 96); height: children[v.tab].height
             LookView { visible: v.tab === 0; width: parent.width }
             Column {

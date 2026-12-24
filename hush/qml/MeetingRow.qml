@@ -11,7 +11,7 @@ T.AbstractButton {
     Accessible.name: m.title || ""
     onClicked: hush.open(m.id)
     Keys.onReturnPressed: clicked()
-    background: Rectangle { radius: 12; color: row.hovered || row.visualFocus ? Qt.alpha(Theme.ink, 0.05) : "transparent"; border.width: row.visualFocus ? 2 : 0; border.color: Theme.lamp }
+    background: Rectangle { radius: 12; color: row.hovered || row.visualFocus ? Theme.wash : Qt.alpha(Theme.ink, 0); Behavior on color { ColorAnimation { duration: Theme.quick } } border.width: row.visualFocus ? 2 : 0; border.color: Theme.lamp }
     contentItem: Item {
         Print { id: mark; x: 14; width: 84; height: 34; anchors.verticalCenter: parent.verticalCenter; weight: 1.5; marks: { row.m; return hush.print(row.m.id || "") } swell: row.hovered ? 1.3 : 1 }
         Column {

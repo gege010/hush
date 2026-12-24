@@ -4,7 +4,8 @@ TEXT = {
     "home": ("Beranda", "Home"), "all_meetings": ("Semua rapat", "All meetings"), "tasks": ("Tindak lanjut", "Action items"),
     "ask_all": ("Tanya", "Ask"), "settings": ("Pengaturan", "Settings"), "folders": ("Folder", "Folders"), "search": ("Cari rapat", "Search meetings"),
     "record": ("Mulai rekam", "Start recording"), "import": ("Impor file", "Import a file"), "blank": ("Catatan kosong", "Blank note"),
-    "back": ("Kembali", "Back"), "back_to": ("Kembali ke {0}", "Back to {0}"), "back_to_recording": ("Kembali ke rekaman", "Back to recording"),
+    "meetings_group": ("Rapat", "Meetings"), "actions_group": ("Perintah", "Commands"), "command_keys": ("↑ ↓  pilih     Enter  buka     Esc  tutup", "↑ ↓  choose     Enter  open     Esc  close"),
+    "back": ("Kembali", "Back"), "back_to": ("Kembali ke {0}", "Back to {0}"), "next": ("Maju", "Forward"), "next_to": ("Maju ke {0}", "Forward to {0}"), "back_to_recording": ("Kembali ke rekaman", "Back to recording"),
     # home
     "quiet_title": ("Hening.", "Quiet."),
     "quiet_body": ("Tidak ada yang direkam. Sentuh garisnya, lalu dengarkan ia kembali diam.", "Nothing is being recorded. Touch the line and watch it settle."),

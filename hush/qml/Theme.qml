@@ -54,5 +54,7 @@ QtObject {
     readonly property int heading: px(28)
     readonly property int display: px(44)
     readonly property int quick: still ? 0 : 140
+    readonly property int glide: still ? 0 : 170
+    readonly property color wash: Qt.alpha(ink, dark ? 0.08 : 0.05)          // under the pointer
     readonly property int bar: 44
 }

@@ -20,10 +20,11 @@ T.Button {
     background: Rectangle {
         radius: height / 2
         color: b.kind === "filled" ? Theme.lamp : b.kind === "danger" ? Theme.danger : b.kind === "soft" ? Theme.glow
-             : b.hovered || b.checked ? Qt.alpha(Theme.ink, 0.07) : "transparent"
+             : b.checked ? Qt.alpha(Theme.ink, 0.1) : b.hovered ? Theme.wash : Qt.alpha(Theme.ink, 0)
+        Behavior on color { ColorAnimation { duration: Theme.quick } }
         border.width: b.visualFocus ? 2 : 0
         border.color: b.kind === "filled" ? Theme.ink : Theme.lamp
-        Rectangle { anchors.fill: parent; radius: parent.radius; color: b.kind === "filled" || b.kind === "danger" ? "#ffffff" : Theme.ink; opacity: b.down ? 0.14 : b.hovered && b.kind !== "plain" ? 0.07 : 0 }
+        Rectangle { anchors.fill: parent; radius: parent.radius; color: b.kind === "filled" || b.kind === "danger" ? "#ffffff" : Theme.ink; opacity: b.down ? 0.14 : b.hovered && b.kind !== "plain" ? 0.08 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
     }
     contentItem: Item {
         Row {
@@ -34,7 +35,7 @@ T.Button {
             Label { visible: b.text !== ""; text: b.text; color: b.fg; font.pixelSize: Theme.px(b.big ? 16 : 14); font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         }
     }
-    scale: down ? 0.98 : 1
+    scale: down ? 0.97 : 1
     Behavior on scale { NumberAnimation { duration: Theme.still ? 0 : 90 } }
     HoverHandler { cursorShape: Qt.PointingHandCursor }
     Tip { text: b.tip; shown: b.tip !== "" && b.hovered && !b.down }

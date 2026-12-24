@@ -7,26 +7,28 @@ T.Popup {
     property var actions: []            // [{name, icon, run, keys}]
     signal asked(string question)
     property var rows: []
-    property bool awake: false          // the pointer counts only once it moves
-    Timer { id: wake; interval: 250; onTriggered: bar.awake = true }
+    property var seen: null             // where the pointer was: it counts only once it moves
+    function aim(i, p) { const moved = seen && Math.abs(p.x - seen.x) + Math.abs(p.y - seen.y) > 0.5; seen = p; if (moved) list.currentIndex = i }
+    function step(by) { if (!rows.length) return; list.currentIndex = (list.currentIndex + by + rows.length) % rows.length; list.positionViewAtIndex(list.currentIndex, ListView.Contain) }
     function build() {
         const q = field.text.trim().toLowerCase(), out = []
         const words = q.split(/\s+/)
-        const hits = actions.filter(a => !q || words.every(w => a.name.toLowerCase().indexOf(w) >= 0))
-        const found = hush.lookup(field.text).map(m => ({ name: m.title, icon: "", print: m.id, note: m.day, run: () => hush.open(m.id) }))
-        if (q) { out.push(...found, ...hits, { name: hush.t.ask_this.replace("{0}", field.text.trim()), icon: "ask", run: () => bar.asked(field.text.trim()) }) }
-        else out.push(...hits.slice(0, 7), ...found.slice(0, 4))
+        const hits = actions.filter(a => !q || words.every(w => a.name.toLowerCase().indexOf(w) >= 0)).map(a => Object.assign({ group: hush.t.actions_group }, a))
+        const found = hush.lookup(field.text).map(m => ({ name: m.title, icon: "", print: m.id, note: m.day, group: hush.t.meetings_group, run: () => hush.open(m.id) }))
+        if (q) { out.push(...found, ...hits, { name: hush.t.ask_this.replace("{0}", field.text.trim()), icon: "ask", group: hush.t.ask, run: () => bar.asked(field.text.trim()) }) }
+        else out.push(...found.slice(0, 4), ...hits.slice(0, 7))
         rows = out
-        list.currentIndex = 0
+        list.currentIndex = 0; list.positionViewAtBeginning()
     }
     function choose(i) { const r = rows[i]; if (!r) return; close(); r.run() }
     parent: T.Overlay.overlay
     x: Math.round((parent.width - width) / 2); y: Math.round(parent.height * 0.13)
     width: Math.min(620, parent ? parent.width - 60 : 620); padding: 0
-    height: 62 + (rows.length ? Math.min(list.contentHeight, 396) + 12 : 0)
+    height: 62 + (rows.length ? Math.min(list.contentHeight, 420, parent ? parent.height * 0.8 - 120 : 420) + 12 + 34 : 0)
     modal: true; focus: true
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
-    onOpened: { awake = false; wake.restart(); field.text = ""; build(); field.forceActiveFocus() }
+    // Ready before it is drawn: letters typed while it fades in must count.
+    onAboutToShow: { seen = null; field.text = ""; build(); field.forceActiveFocus() }
     T.Overlay.modal: Rectangle { color: Theme.dark ? "#8c000000" : Qt.alpha(Theme.ink, 0.22) }
     background: Rectangle {
         radius: 18; color: Theme.lift; border.color: Theme.rule
@@ -38,35 +40,57 @@ T.Popup {
         Icon { name: "search"; x: 22; y: 22; tint: Theme.soft }
         TextInput {
             id: field
+            focus: true
             x: 52; width: parent.width - 74; height: 62; verticalAlignment: Text.AlignVCenter; clip: true
             color: Theme.ink; selectionColor: Theme.glow; selectedTextColor: Theme.ink; font { family: Theme.family; pixelSize: Theme.px(18) }
             Accessible.name: hush.t.command
             onTextEdited: bar.build()
-            Keys.onDownPressed: list.incrementCurrentIndex()
-            Keys.onUpPressed: list.decrementCurrentIndex()
+            Keys.onDownPressed: bar.step(1)
+            Keys.onUpPressed: bar.step(-1)
             Keys.onReturnPressed: bar.choose(list.currentIndex)
             Keys.onEnterPressed: bar.choose(list.currentIndex)
             Label { visible: !field.text; text: hush.t.command; color: Theme.soft; font.pixelSize: Theme.px(18); anchors.verticalCenter: parent.verticalCenter }
         }
         Rectangle { visible: bar.rows.length > 0; y: 62; width: parent.width; height: 1; color: Theme.rule }
         ListView {
-            acceptedButtons: Qt.NoButton
             id: list
-            anchors { fill: parent; topMargin: 69; leftMargin: 8; rightMargin: 8; bottomMargin: 6 }
+            acceptedButtons: Qt.NoButton
+            anchors { fill: parent; topMargin: 66; leftMargin: 8; rightMargin: 8; bottomMargin: 40 }
             model: bar.rows; clip: true; boundsBehavior: Flickable.StopAtBounds
-            highlightMoveDuration: 0
-            delegate: Rectangle {
-                width: ListView.view.width; height: 44; radius: 11
-                color: ListView.isCurrentItem ? Theme.glow : "transparent"
-                Accessible.role: Accessible.ListItem
-                Accessible.name: modelData.name
-                Icon { visible: !!modelData.icon; name: modelData.icon || ""; x: 14; anchors.verticalCenter: parent.verticalCenter; tint: Theme.lamp }
-                Print { visible: !!modelData.print; x: 10; width: 28; height: 22; weight: 1.2; anchors.verticalCenter: parent.verticalCenter; marks: modelData.print ? hush.print(modelData.print).filter((m, i) => i % 4 === 0) : [] }
-                Label { x: 48; width: parent.width - x - tail.implicitWidth - 30; text: modelData.name; font.pixelSize: Theme.reading; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
-                Label { id: tail; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: modelData.keys || modelData.note || ""; color: Theme.soft; font.pixelSize: Theme.px(13) }
-                HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: if (hovered && bar.awake) list.currentIndex = index }
-                TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: bar.choose(index) }
+            highlightFollowsCurrentItem: false          // following the pointer must not scroll the list under it
+            T.ScrollBar.vertical: Bar {}
+            Rectangle {
+                parent: list.contentItem; z: -1
+                visible: !!list.currentItem
+                y: list.currentItem ? list.currentItem.y + list.currentItem.head : 0
+                width: list.width; height: 44; radius: 11; color: Theme.glow
+                Behavior on y { enabled: bar.opened; NumberAnimation { duration: Theme.still ? 0 : 90; easing.type: Easing.OutCubic } }
+            }
+            delegate: Item {
+                id: row
+                readonly property bool opens: index === 0 || bar.rows[index - 1].group !== modelData.group
+                readonly property int head: opens ? 30 : 0
+                readonly property bool on: ListView.isCurrentItem
+                width: ListView.view.width; height: 44 + head
+                Label { visible: row.opens; x: 14; y: 9; text: modelData.group || ""; color: Theme.soft; font { pixelSize: Theme.px(12); weight: Font.DemiBold } }
+                T.AbstractButton {
+                    y: row.head; width: parent.width; height: 44
+                    hoverEnabled: true; focusPolicy: Qt.NoFocus
+                    text: modelData.name
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: text
+                    onPressed: list.currentIndex = index
+                    onClicked: bar.choose(index)
+                    contentItem: Item {
+                        Icon { visible: !!modelData.icon; name: modelData.icon || ""; x: 14; anchors.verticalCenter: parent.verticalCenter; tint: row.on ? Theme.lamp : Theme.soft }
+                        Print { visible: !!modelData.print; x: 10; width: 28; height: 22; weight: 1.2; anchors.verticalCenter: parent.verticalCenter; marks: modelData.print ? hush.print(modelData.print).filter((m, i) => i % 4 === 0) : [] }
+                        Label { x: 48; width: parent.width - x - tail.implicitWidth - 30; text: modelData.name; font.pixelSize: Theme.reading; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
+                        Label { id: tail; anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter } text: modelData.keys || modelData.note || ""; color: Theme.soft; font.pixelSize: Theme.px(13) }
+                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor; onPointChanged: bar.aim(index, point.scenePosition) }
+                }
             }
         }
+        Label { visible: bar.rows.length > 0; anchors { left: parent.left; leftMargin: 22; bottom: parent.bottom; bottomMargin: 11 } text: hush.t.command_keys; color: Theme.soft; font.pixelSize: Theme.px(12) }
     }
 }

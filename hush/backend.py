@@ -322,7 +322,10 @@ class Backend(QObject):
     @Slot(str, result="QVariantList")
     def lookup(self, query):
         """Meetings for the command bar."""
-        return [self._row(m) for m in self.lib.list(query, limit=6)]
+        found, words = self.lib.list(query, limit=30 if query.strip() else 6), query.casefold().split()
+        # What is typed is usually a title, so those come before meetings that only mention it.
+        found.sort(key=lambda m: not all(w in (m["title"] or "").casefold() for w in words))
+        return [self._row(m) for m in found[:6]]
 
     @Slot()
     def refresh(self):

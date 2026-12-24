@@ -12,6 +12,7 @@ T.Popup {
         radius: 12; color: Theme.lift; border.color: Theme.rule
         Rectangle { z: -1; anchors.fill: parent; anchors.topMargin: 5; anchors.bottomMargin: -5; anchors.leftMargin: 2; anchors.rightMargin: 2; radius: 14; color: "#0a1a13"; opacity: Theme.dark ? 0.35 : 0.09 }
     }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.still ? 0 : 110 } }
+    transformOrigin: T.Popup.Top
+    enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.quick } NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.glide; easing.type: Easing.OutCubic } } }
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Theme.still ? 0 : 80 } }
 }

@@ -41,6 +41,9 @@ class AppTests(unittest.TestCase):
         cls.hush.shutdown()
         patch.stopall()
 
+    def setUp(self):
+        self.hush.set("calm", True)          # no animations to wait for
+
     def wait(self, condition, limit=10):
         end = time.monotonic() + limit
         while time.monotonic() < end:
@@ -159,7 +162,6 @@ class AppTests(unittest.TestCase):
 
     def test_every_dialog_has_a_panel_around_its_words(self):
         self.hush.set("calm", True)          # no animation, so each dialog is fully open at once
-        self.addCleanup(self.hush.set, "calm", False)
         self.window.setProperty("page", "settings")          # built when first opened
         self.app.processEvents()
         seen = 0
@@ -243,7 +245,7 @@ class AppTests(unittest.TestCase):
         QTest.qWait(400)
         view = self.items("SettingsView")[0]
         row = next(i for i in view.childItems() if i.metaObject().className().startswith("Tabs"))
-        tabs = [i for i in row.childItems() if i.width() > 0]
+        tabs = sorted((b for r in row.childItems() for b in r.childItems() if b.metaObject().className().startswith("QQuickAbstractButton")), key=lambda i: i.x())
         for drift in (0, 9, 18):
             for index in (1, 2, 3, 4, 5, 0):
                 self.press(tabs[index], drift)
@@ -251,6 +253,99 @@ class AppTests(unittest.TestCase):
         self.press(tabs[2], x=2)          # beside the word
         self.assertEqual(view.property("tab"), 2)
         self.assertTrue(all(abs(a.x() + a.width() - b.x()) < 1 for a, b in zip(tabs, tabs[1:])), "no dead space")
+        view.setProperty("tab", 0)
+
+    def point(self, item):
+        return item.mapToScene(QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+    def lit(self, item, name="Plate"):
+        """The highlights that can be seen in a group."""
+        QTest.qWait(60)
+        return [i for i in item.childItems() if i.metaObject().className().startswith(name) and i.opacity() > 0.02]
+
+    def test_search_opens_from_every_page_and_its_highlight_is_under_the_pointer(self):
+        for name in ("Rapat satu", "Rapat dua", "Lainnya"):
+            uid = self.hush.lib.new(name)
+            self.hush.lib.set_segments(uid, parse_transcript("[00:01] A · Bicara soal lainnya"))
+        bar = next(o for o in self.window.findChildren(QObject) if o.metaObject().className().startswith("Command"))
+        self.window.requestActivate()          # the offscreen platform gives the keyboard to the recording pill
+        for page in ("home", "meetings", "tasks", "ask", "settings"):
+            QMetaObject.invokeMethod(self.window, "go", Q_ARG("QVariant", page), Q_ARG("QVariant", ""))
+            QTest.qWait(250)
+            seek = next(i for i in self.items("QQuickAbstractButton") if i.isVisible() and i.width() > 200 and self.point(i).y() < 44)
+            self.press(seek, 16)
+            self.assertTrue(bar.property("visible"), page)
+            QTest.keyClick(self.window, Qt.Key_Escape)
+            self.wait(lambda: not bar.property("visible"))
+        self.press(seek)
+        QTest.qWait(400)
+        rows = next(i for i in self.items("QQuickListView") if i.isVisible() and i.width() > 500)
+        spots = sorted((self.point(b) for d in rows.property("contentItem").childItems() for b in d.childItems() if b.metaObject().className().startswith("QQuickAbstractButton")), key=lambda p: p.y())
+        QTest.mouseMove(self.window, spots[2])
+        QTest.qWait(30)
+        self.assertEqual(rows.property("currentIndex"), 0, "a pointer that was already there does not choose")
+        for index in (1, 3, 2, 0):
+            QTest.mouseMove(self.window, spots[index])
+            QTest.qWait(30)
+            self.assertEqual(rows.property("currentIndex"), index)
+        QTest.keyClick(self.window, Qt.Key_Up)
+        self.assertEqual(rows.property("currentIndex"), rows.property("count") - 1, "up from the first row goes to the last")
+        QTest.keyClick(self.window, Qt.Key_Escape)
+        self.wait(lambda: not bar.property("visible"))
+        self.assertEqual(self.hush.lookup("lainnya")[0]["title"], "Lainnya")
+        self.hush.set("calm", False)
+        self.press(seek)
+        for letter in "dua":
+            QTest.keyClick(self.window, letter)          # typed while the bar still fades in
+        QTest.qWait(300)
+        QTest.keyClick(self.window, Qt.Key_Return)
+        self.wait(lambda: self.window.property("page") == "meeting")
+        self.assertEqual(self.hush.meeting["title"], "Rapat dua")
+
+    def test_nothing_stays_lit_behind_the_pointer(self):
+        QMetaObject.invokeMethod(self.window, "go", Q_ARG("QVariant", "home"), Q_ARG("QVariant", ""))
+        QTest.qWait(100)
+        rows = sorted((i for i in self.items("NavRow") if i.isVisible()), key=lambda i: self.point(i).y())
+        side = rows[0].parentItem().parentItem()
+        for row in rows:
+            self.press(row)
+            chosen = self.lit(side)
+            self.assertEqual(len(chosen), 1, row.property("text"))
+            self.assertAlmostEqual(chosen[0].mapToScene(QPointF(0, 0)).y(), row.mapToScene(QPointF(0, 0)).y(), delta=1)
+        QTest.mouseMove(self.window, self.point(rows[1]))
+        self.assertEqual(len(self.lit(side)), 2, "the chosen page and the one under the pointer")
+        QTest.mouseMove(self.window, QPoint(700, 500))
+        self.assertEqual(len(self.lit(side)), 1)
+        view = self.items("SettingsView")[0]
+        tabs = next(i for i in view.childItems() if i.metaObject().className().startswith("Tabs"))
+        QTest.mouseMove(self.window, tabs.mapToScene(QPointF(120, 18)).toPoint())
+        QTest.mouseMove(self.window, tabs.mapToScene(QPointF(300, 18)).toPoint())
+        self.assertEqual(len(self.lit(tabs)), 1)
+        self.press(next(i for i in rows if i.property("text") == "Beranda"))
+        QMetaObject.invokeMethod(self.window, "go", Q_ARG("QVariant", "settings"), Q_ARG("QVariant", ""))
+        self.assertEqual(self.lit(tabs), [], "a section left with a click is not lit on return")
+        QTest.mouseMove(self.window, QPoint(700, 500))
+        self.window.setProperty("page", "record")
+        self.assertEqual(self.lit(side), [], "no page of the sidebar is lit while the recording is open")
+        self.window.setProperty("page", "home")
+
+    def test_a_row_with_a_switch_turns_it_and_a_new_section_starts_at_its_top(self):
+        self.window.setProperty("page", "settings")
+        view = self.items("SettingsView")[0]
+        view.setProperty("tab", 2)
+        QTest.qWait(300)
+        row = next(i for i in self.items("SetRow") if i.isVisible() and i.property("text") == "Transkrip langsung")
+        for expected in (False, True):
+            self.press(row, x=40)
+            self.assertIs(self.hush.setting("live"), expected)
+        toggle = next(i for i in self.items("Toggle") if i.isVisible() and abs(self.point(i).y() - self.point(row).y()) < 4)
+        self.press(toggle)
+        self.assertIs(self.hush.setting("live"), False, "the switch itself turns once")
+        self.press(toggle)
+        scroll = next(i for i in view.childItems() if i.metaObject().className().startswith("QQuickFlickable"))
+        scroll.setProperty("contentY", 120)
+        view.setProperty("tab", 3)
+        self.assertEqual(scroll.property("contentY"), 0)
         view.setProperty("tab", 0)
 
     def test_back_returns_to_where_you_came_from(self):
@@ -280,6 +375,19 @@ class AppTests(unittest.TestCase):
             if seen[-1] == "home":
                 break
         self.assertEqual(seen, ["meetings", "Kedua", "Pertama", "home"])
+        back, onward = (next(i for i in self.items("Btn") if i.objectName() == name) for name in ("back", "next"))
+        seen = []
+        while onward.isEnabled() and len(seen) < 6:
+            self.press(onward)
+            QTest.qWait(40)
+            seen.append(self.hush.meeting["title"] if win.property("page") == "meeting" else win.property("page"))
+        self.assertEqual(seen, ["Pertama", "Kedua", "meetings", "tasks"])
+        self.press(back)
+        QTest.qWait(40)
+        self.assertTrue(onward.isEnabled())
+        QMetaObject.invokeMethod(win, "go", Q_ARG("QVariant", "settings"), Q_ARG("QVariant", ""))
+        QTest.qWait(40)
+        self.assertFalse(onward.isEnabled(), "a new page starts a new way forward")
 
     def test_window_place_is_kept_and_damage_is_ignored(self):
         self.hush.set("window", "not json")
