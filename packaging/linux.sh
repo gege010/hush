@@ -24,7 +24,7 @@ Version: $version
 Architecture: amd64
 Maintainer: gege010 <160981332+gege010@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
-Depends: pulseaudio-utils, libegl1, libgl1, libxcb-cursor0, libxkbcommon-x11-0, libvulkan1, libgomp1
+Depends: pulseaudio-utils, libegl1, libgl1, libxcb-cursor0, libxkbcommon-x11-0, libvulkan1, libgomp1, libdbus-1-3, libva2, libva-drm2, libva-x11-2, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-render-util0, libxcb-shape0, libxcb-xinerama0, libxcb-xkb1
 Section: sound
 Priority: optional
 Homepage: https://github.com/gege010/hush

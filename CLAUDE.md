@@ -38,7 +38,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 | `hush/notes.py`, `ask.py` | Notes as JSON then Markdown, retrieval and checked citations |
 | `hush/meetings.py`, `detect.py`, `dictate.py`, `roster.py` | Calendar, call detection, dictation, participant names from `extension/` |
 | `hush/system.py` | One running copy, tray exit, start with Windows, updates, problem log |
-| `packaging/`, `Hush.spec` | Inno Setup installer, its real install test `try_setup.ps1`, the app build |
+| `packaging/`, `Hush.spec` | Inno Setup installer and Linux `.deb`, their real install tests `try_setup.ps1` and `try_linux.sh`, the app build |
 | `hush/export.py`, `share.py` | DOCX, PDF, MD, SRT; webhook, CLI, MCP server |
 | `hush/strings.py` | Every word in the interface, both languages |
 | `hush/qml/` | Interface. Tokens live in `Theme.qml`, color rooms in `rooms.js`; rules in `docs/DESIGN.md`. `Main.qml` draws the window frame, `Command.qml` the command bar, `QuietLine.qml` the line, `Print.qml` the voice print |
@@ -55,6 +55,10 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 
 - NVIDIA drivers can drop the Vulkan device when cooperative matrices are on, so `engine.py` turns them off and falls back GPU, smaller GPU batch, then processor.
 - Windows loopback stops delivering while nothing plays; `Track.process` pads the gap so times stay right.
+- The audio library lists devices once. `audio.rescan()` looks again, and `Recorder.switch` moves a running recording to another headset without losing the clock.
+- Linux records with `parec` and lists with `pactl`; `scripts/check_linux.py` proves it on GitHub, not here.
+- Never read a whole recording into memory: `audio.sound` maps the file and `speech.transcribe_long` works in parts of about ten minutes.
+- The search index finds rows by number: a transcript line has its own id, a meeting's notes have minus `meetings.number`.
 - Whisper segment times stretch over skipped silence. Use word times.
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.

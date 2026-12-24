@@ -20,6 +20,9 @@ Hush records your meetings, writes the transcript, tells speakers apart, and tur
 - **Mark a moment** while you listen, and jump back to it later.
 - **Your own note styles,** next to the built-in ones.
 - **Action items** from all meetings in one list.
+- **It learns.** Name a speaker and, with their permission, Hush recognises that voice in later meetings. Correct a misheard word once and it changes in the title, transcript and notes, and is added to your vocabulary.
+- **Erased means erased.** What you hush or delete also leaves the notes, answers, search index and safety copies.
+- **Keeps up with you.** Change headsets in the middle of a call and the recording goes on. Recordings can be deleted by themselves after 7, 30 or 90 days, while the words stay.
 - **Live captions, calendar, call detection and dictation** into any app with Ctrl+Alt+Space, or the next free shortcut (Windows).
 - **Stays out of the way.** Close the window and Hush waits near the clock, ready to offer a recording when a call starts. You can switch that off.
 - **Import** audio, video, subtitles and text. **Export** to Word, PDF, Markdown, SRT and a web page that opens anywhere.
@@ -39,13 +42,15 @@ Everything is one shortcut away: `Ctrl+K` opens the command bar to find a meetin
 
 **macOS (Apple silicon):** open `Hush-macOS-arm64.dmg` from the same page and drag Hush to Applications. The first time, right-click Hush and choose **Open**.
 
+**Linux (Ubuntu 22.04 or newer, Debian 12 or newer):** download `Hush-linux-amd64.deb` and run `sudo apt install ./Hush-linux-amd64.deb`. Hush records the microphone and the call through PulseAudio or PipeWire, with nothing else to set up. Dictation and in-app updates are for Windows only for now.
+
 On first start Hush looks at your hardware, suggests models that fit, and downloads them once. After that it works offline. Uninstalling asks before it removes the models, and never touches your meetings.
 
 ## Requirements
 
 | | Minimum | Comfortable |
 | --- | --- | --- |
-| System | Windows 10, 64-bit | Windows 11 |
+| System | Windows 10 64-bit, or Ubuntu 22.04 | Windows 11 |
 | Memory | 8 GB | 16 GB |
 | Disk | 2.5 GB | 5 GB |
 | Graphics | Not needed | Any Vulkan GPU with 4 GB or more |

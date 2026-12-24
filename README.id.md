@@ -20,6 +20,9 @@ Hush merekam rapat, menulis transkrip, membedakan pembicara, lalu menyusun catat
 - **Tandai momen** saat mendengarkan, lalu kembali ke sana nanti.
 - **Gaya catatan buatan sendiri** di samping yang bawaan.
 - **Tindak lanjut** dari semua rapat dalam satu daftar.
+- **Makin mengenal Anda.** Beri nama pembicara dan, dengan izinnya, Hush mengenali suara itu di rapat berikutnya. Perbaiki kata yang salah dengar sekali saja: judul, transkrip, dan catatan ikut berubah, dan kata itu masuk kosakata.
+- **Dihapus berarti hilang.** Bagian yang dihapus juga hilang dari catatan, jawaban, indeks pencarian, dan salinan cadangan.
+- **Mengikuti Anda.** Ganti headset di tengah rapat dan rekaman tetap berjalan. Rekaman suara bisa terhapus sendiri setelah 7, 30, atau 90 hari, sedangkan teksnya tetap ada.
 - **Transkrip langsung, kalender, deteksi panggilan, dan dikte** ke aplikasi apa pun dengan Ctrl+Alt+Spasi atau pintasan cadangannya (Windows).
 - **Tidak mengganggu.** Tutup jendelanya dan Hush menunggu di dekat jam, siap menawarkan rekaman saat panggilan dimulai. Ini bisa dimatikan.
 - **Impor** audio, video, subtitle, dan teks. **Ekspor** ke Word, PDF, Markdown, SRT, dan halaman web.
@@ -35,7 +38,9 @@ Ada enam ruang, masing-masing dengan siang dan malam. Geser lampu ke warna apa p
 
 Unduh `Hush-Setup.exe` (72 MB) dari [rilis terbaru](https://github.com/gege010/hush/releases/latest), lalu buka. Tidak perlu akses administrator, dan setelah itu Hush memperbarui dirinya sendiri. Aplikasi belum bertanda tangan digital, jadi Windows mungkin menampilkan peringatan biru: pilih **Info selengkapnya**, lalu **Tetap jalankan**.
 
-Perlu Windows 10 64-bit, memori 8 GB (nyaman di 16 GB), dan ruang 2,5 sampai 5 GB. GPU tidak wajib. Dukungan macOS sudah ditulis, tetapi belum dicoba di Mac sungguhan.
+**Linux** (Ubuntu 22.04 atau Debian 12 ke atas): unduh `Hush-linux-amd64.deb`, lalu jalankan `sudo apt install ./Hush-linux-amd64.deb`. Suara mikrofon dan peserta direkam lewat PulseAudio atau PipeWire. Dikte dan pembaruan dari dalam aplikasi baru ada di Windows.
+
+Perlu Windows 10 64-bit atau Ubuntu 22.04, memori 8 GB (nyaman di 16 GB), dan ruang 2,5 sampai 5 GB. GPU tidak wajib. Dukungan macOS sudah ditulis, tetapi belum dicoba di Mac sungguhan.
 
 Untuk menjalankan dari kode sumber dengan Python 3.11:
 
