@@ -280,10 +280,21 @@ class AppTests(unittest.TestCase):
             QMetaObject.invokeMethod(self.window, "go", Q_ARG("QVariant", page), Q_ARG("QVariant", ""))
             QTest.qWait(250)
             seek = next(i for i in self.items("QQuickAbstractButton") if i.isVisible() and i.width() > 200 and self.point(i).y() < 44)
+            turns = []
+            count = lambda: turns.append(bar.property("visible"))
+            bar.visibleChanged.connect(count)
             self.press(seek, 16)
-            self.assertTrue(bar.property("visible"), page)
+            QTest.qWait(400)          # a panel that closes again at once can still be seen for a moment
+            bar.visibleChanged.disconnect(count)
+            self.assertEqual((bar.property("opened"), turns), (True, [True]), page)
             QTest.keyClick(self.window, Qt.Key_Escape)
             self.wait(lambda: not bar.property("visible"))
+        for _ in range(2):          # a double click opens it as well, and the second half does not close it
+            self.press(seek)
+        QTest.qWait(self.app.styleHints().mouseDoubleClickInterval() + 200)
+        self.assertTrue(bar.property("opened"), "double click")
+        QTest.mouseClick(self.window, Qt.LeftButton, Qt.NoModifier, QPoint(20, 500))
+        self.wait(lambda: not bar.property("visible"))
         self.press(seek)
         QTest.qWait(400)
         rows = next(i for i in self.items("QQuickListView") if i.isVisible() and i.width() > 500)
@@ -302,6 +313,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.hush.lookup("lainnya")[0]["title"], "Lainnya")
         self.hush.set("calm", False)
         self.press(seek)
+        self.wait(lambda: bar.property("visible"))
         for letter in "dua":
             QTest.keyClick(self.window, letter)          # typed while the bar still fades in
         QTest.qWait(300)

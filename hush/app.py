@@ -4,6 +4,13 @@ from pathlib import Path
 import sys
 
 
+def part_of_window(x, y, left, top, right, bottom, edge):
+    """The answer Windows expects: 10 to 17 for an edge or a corner that resizes, 1 for the inside."""
+    across = 1 if x < left + edge else 2 if x >= right - edge else 0
+    down = 3 if y < top + edge else 6 if y >= bottom - edge else 0
+    return 9 + across + down if across or down else 1
+
+
 def native_frame(window, backend):
     """Hush draws its own title bar (see Main.qml). Give the window back what Windows removes with the old one:
     snapping, minimising from the taskbar, the system menu and round corners."""
@@ -19,7 +26,24 @@ def native_frame(window, backend):
     user.SetWindowPos(handle, None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
     corner = ctypes.c_int(2)
     ctypes.windll.dwmapi.DwmSetWindowAttribute(handle, 33, ctypes.byref(corner), 4)
-    from PySide6.QtCore import QTimer
+    from PySide6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QTimer
+    user.IsZoomed.argtypes = user.GetDpiForWindow.argtypes = [wintypes.HWND]
+
+    class OnePress(QAbstractNativeEventFilter):
+        """Windows asks which part of the window is under the pointer. With a frame of its own Qt uses that question to send
+        a press as well, so every click arrives twice: panels close again and lines stay pressed. Hush answers instead."""
+        def nativeEventFilter(self, kind, message):
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message != 0x0084 or msg.hWnd != handle.value:          # WM_NCHITTEST
+                return False, 0
+            box = wintypes.RECT()
+            user.GetWindowRect(handle, ctypes.byref(box))
+            x, y = ctypes.c_short(msg.lParam & 0xFFFF).value, ctypes.c_short(msg.lParam >> 16 & 0xFFFF).value
+            dpi = user.GetDpiForWindow(handle)
+            edge = 0 if user.IsZoomed(handle) else user.GetSystemMetricsForDpi(32, dpi) + user.GetSystemMetricsForDpi(92, dpi)
+            return True, part_of_window(x, y, box.left, box.top, box.right, box.bottom, edge)
+    window.one_press = OnePress()          # Qt does not keep it
+    QCoreApplication.instance().installNativeEventFilter(window.one_press)
 
     def outer():
         box = wintypes.RECT()

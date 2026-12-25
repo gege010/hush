@@ -159,7 +159,6 @@ Window {
             hoverEnabled: true
             focusPolicy: Qt.TabFocus
             Accessible.name: hush.t.command
-            onPressed: command.open()
             onClicked: command.open()
             Keys.onReturnPressed: command.open()
             background: Rectangle {

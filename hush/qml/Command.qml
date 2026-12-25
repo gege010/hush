@@ -27,7 +27,11 @@ T.Popup {
     width: Math.min(620, parent ? parent.width - 60 : 620); padding: 0
     height: 62 + (rows.length ? Math.min(list.contentHeight, 420, parent ? parent.height * 0.8 - 120 : 420) + 12 + 34 : 0)
     modal: true; focus: true
-    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+    // The second half of a double click lands beside a panel that has only just opened. It must not close it again.
+    property bool settled: false
+    closePolicy: settled ? T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside : T.Popup.CloseOnEscape
+    onVisibleChanged: settled = false
+    readonly property Timer wait: Timer { running: bar.visible && !bar.settled; interval: Qt.styleHints.mouseDoubleClickInterval; onTriggered: bar.settled = true }
     // Ready before it is drawn: letters typed while it fades in must count.
     onAboutToShow: { seen = null; field.text = ""; build(); field.forceActiveFocus() }
     T.Overlay.modal: Rectangle { color: Theme.dark ? "#8c000000" : Qt.alpha(Theme.ink, 0.22) }

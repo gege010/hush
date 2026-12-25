@@ -17,7 +17,11 @@ T.Popup {
     padding: 26
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding          // templates do not size themselves
     modal: true; focus: true
-    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+    // The second half of a double click lands beside a panel that has only just opened. It must not close it again.
+    property bool settled: false
+    closePolicy: settled ? T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside : T.Popup.CloseOnEscape
+    onVisibleChanged: settled = false
+    readonly property Timer wait: Timer { running: d.visible && !d.settled; interval: Qt.styleHints.mouseDoubleClickInterval; onTriggered: d.settled = true }
     T.Overlay.modal: Rectangle { color: Theme.dark ? "#a00a110e" : "#66304038" }
     background: Rectangle { radius: 20; color: Theme.paper; border.color: Theme.rule }
     enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.still ? 0 : 140 } NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.still ? 0 : 160; easing.type: Easing.OutCubic } } }

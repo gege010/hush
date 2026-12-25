@@ -22,6 +22,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 .venv/Scripts/python scripts/check_speech.py FILE [final|live] real transcription and speakers
 .venv/Scripts/python scripts/check_recording.py FILE           real loopback recording, temporary files only
 .venv/Scripts/python scripts/screens.py OUT light id home meeting settings:2   screenshots with sample data (LOOK="room=theatre line=bars" for a look)
+.venv/Scripts/python scripts/check_clicks.py PAGE...           the real mouse on every button (touch/PAGE: lines, names, sliders), sample data only
 .venv/Scripts/python scripts/icons.py                          rebuild icons from assets/hush.svg
 .venv/Scripts/python -m PyInstaller --noconfirm Hush.spec      build dist/Hush
 ```
@@ -48,7 +49,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 
 1. Read the module you are changing; keep code short and plain. Add a dependency only when the standard library cannot do it.
 2. A new string goes into `strings.py` in both languages. A new color goes into `rooms.js` or `Theme.qml`, not a component. Text sizes use `Theme.px(n)`.
-3. Changed behaviour gets a test. Changed interface gets a screenshot in light and dark that you actually look at.
+3. Changed behaviour gets a test. Changed interface gets a screenshot in light and dark that you actually look at, and `check_clicks.py` on its page: made-up clicks (`QTest`) miss faults a person meets at once.
 4. Run `scripts/check.py` before every commit. Touching prompts or the engine also needs `check_ai.py`; touching speech needs `check_speech.py`.
 5. A new schema step in `library.py` must upgrade old libraries and keep a backup.
 
@@ -64,6 +65,9 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - Whisper segment times stretch over skipped silence. Use word times.
 - Clickable things are `T.AbstractButton`, or a `TapHandler` with `ReleaseWithinBounds`. The default policy drops a click when the pointer drifts 10 px, which touchpads do. Scroll areas have `acceptedButtons: Qt.NoButton` for the same reason.
 - `Main.qml` keeps the way back in `trail` and the way forward in `undone`. Change pages through `win.go`, `win.page` or `hush.open` and both follow by themselves.
+- With Hush's window flags Qt on Windows sends every real click twice (once from `WM_NCHITTEST`). `OnePress` in `app.py` answers that question itself. Without it panels flicker shut and lines stay pressed.
+- Open a panel on `onClicked`, never on `onPressed`. A panel ignores presses beside it until the double-click time is over (`settled`).
+- Anything that clicks or deletes by itself gets a temporary `HUSH_MODELS` as well: the click check once deleted a real model.
 - Moving the window belongs to the empty part of the top bar only. After `startSystemMove` Hush never hears the button go up, so a control inside a drag area loses clicks and stays lit.
 - A group of choices has one highlight, `Plate.qml`, that glides to the item. Do not give each row its own background. In the command bar the pointer counts only when its position changed.
 - The offscreen platform gives the keyboard to the recording pill. A test that types calls `window.requestActivate()` first.
