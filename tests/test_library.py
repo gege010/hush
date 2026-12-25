@@ -97,7 +97,8 @@ class LibraryTests(unittest.TestCase):
         uid, gone = lib.new("Anggaran"), lib.new("Rahasia kodezebra")
         lib.set_segments(uid, parse_transcript("[00:01] A · Bicara harga"))
         with lib.db:
-            lib.db.execute("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)")
+            if sqlite3.sqlite_version_info >= (3, 42):          # older ones do not know the mode
+                lib.db.execute("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)")
             lib.db.execute("UPDATE search_data SET block=x'0000' WHERE id>10")
             for name in ("binned", "since", "copy", "auto_title"):
                 lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
