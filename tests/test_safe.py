@@ -98,6 +98,53 @@ class SafeTests(unittest.TestCase):
         self.assertNotIn("sepuluh", self.hush.lib.get(uid)["notes"])
         self.assertEqual(len(engine.seen), 2)
 
+    def test_hushing_another_meeting_at_the_last_moment_keeps_the_notes(self):
+        other, uid = self.meeting("Lain", SECRET), self.meeting("Ini", SECRET)
+        self.hush.engine = FakeEngine({**ANSWER, "overview": "Aman."})
+        handed, end, settle = threading.Event(), threading.Event(), self.hush._settle
+
+        def slow(what):
+            if threading.current_thread() is not threading.main_thread():
+                handed.set()
+                end.wait(5)
+            settle(what)
+        with patch.object(self.hush, "_settle", slow):
+            self.hush.writeNotes(uid)
+            self.assertTrue(handed.wait(5))          # handed in, but the window has not heard and the job has not ended
+            self.hush.open(other)
+            self.hush.hushPart(5, 9)
+            for _ in range(5):
+                self.app.processEvents()
+            end.set()
+            self.idle()
+        self.assertIn("Aman.", self.hush.lib.get(uid)["notes"])
+
+    def test_unfinished_work_from_a_backup_does_not_hang(self):
+        uid = self.meeting("Cadangan", SECRET, state="writing")
+        target = Path(tempfile.mkdtemp()) / "a.zip"
+        keep.backup(self.hush.lib.path, target)
+        self.hush.lib.delete(uid)
+        keep.restore(self.hush.lib, target)
+        self.hush.remove(uid)          # before Hush got to it
+        self.assertEqual(self.hush.lib.get(uid)["state"], "ready")
+        self.hush.lib.delete(uid)
+        real = keep.restore
+
+        def damaged(*rest):
+            real(*rest)
+            raise ValueError("bad_backup")
+        with patch("hush.keep.restore", damaged), patch.object(self.hush, "notes_model", return_value=""):
+            self.hush.bringBack(QUrl.fromLocalFile(str(target)))
+            self.idle()
+        self.assertEqual(self.hush.lib.get(uid)["state"], "ready")
+
+    def test_hushing_stops_where_the_sound_stops(self):
+        uid = self.meeting("Ujung", SECRET)
+        self.sound(uid, seconds=10)
+        self.hush.open(uid)
+        self.hush.hushPart(9, 12)
+        self.assertEqual([(q["start"], q["end"]) for q in self.hush.lib.quiet(uid)], [(9, 10)])
+
     def test_hushing_while_an_answer_is_written_asks_again(self):
         uid = self.meeting("Tanya", SECRET)
         self.hush.open(uid)

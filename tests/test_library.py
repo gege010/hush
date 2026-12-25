@@ -91,6 +91,29 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue((self.root / "library.v3-backup.sqlite3").exists())
         lib.close()
 
+    def test_a_broken_search_index_is_made_anew(self):
+        """The published third layout used a mode of SQLite 3.42 that breaks the index sooner or later."""
+        lib = Library(self.root)
+        uid, gone = lib.new("Anggaran"), lib.new("Rahasia kodezebra")
+        lib.set_segments(uid, parse_transcript("[00:01] A · Bicara harga"))
+        with lib.db:
+            lib.db.execute("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)")
+            lib.db.execute("UPDATE search_data SET block=x'0000' WHERE id>10")
+            for name in ("binned", "since", "copy", "auto_title"):
+                lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
+            lib.db.execute("PRAGMA user_version=3")
+        with self.assertRaises(sqlite3.DatabaseError):
+            lib.db.execute("SELECT * FROM search WHERE search MATCH 'harga'").fetchall()
+        lib.close()
+        lib = Library(self.root)
+        self.assertEqual([m["title"] for m in lib.list("harga")], ["Anggaran"])
+        self.assertFalse(lib.db.execute("SELECT 1 FROM search_config WHERE k='secure-delete'").fetchone())
+        lib.db.execute("INSERT INTO search(search) VALUES ('integrity-check')")
+        lib.delete(gone)
+        lib.close()
+        for path in self.root.glob("*.sqlite3*"):          # the safety copy has the broken index, and must forget all the same
+            self.assertNotIn(b"kodezebra", path.read_bytes(), path.name)
+
     def test_the_bin_hides_a_meeting_everywhere(self):
         lib = Library(self.root)
         uid = lib.new("Rapat kodezebra", folder="Rahasia")

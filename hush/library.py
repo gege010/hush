@@ -9,7 +9,8 @@ from uuid import uuid4
 
 SCHEMA = 4
 GONE = ".erased"          # a meeting folder that is deleted as soon as nothing holds its files any more
-ERASES = sqlite3.sqlite_version_info >= (3, 42)          # the search index can overwrite deleted words by itself
+# The search index can also overwrite deleted words by itself ('secure-delete'), but in SQLite 3.42 that breaks the index sooner or later.
+INDEX = "CREATE VIRTUAL TABLE search USING fts5(meeting UNINDEXED, kind UNINDEXED, ref UNINDEXED, body, tokenize='unicode61 remove_diacritics 2')"
 STAMP = re.compile(r"^\[(?:(\d+):)?(\d+):(\d\d)\]\s*(?:([^·\n]{1,60}?) · )?(.*)$")
 WORD = re.compile(r"\w+", re.UNICODE)
 CITED = re.compile(r"\[(\d+(?::\d\d){1,2})\]")
@@ -156,7 +157,7 @@ class Library:
                 """CREATE TABLE tasks (id INTEGER PRIMARY KEY, meeting TEXT NOT NULL, text TEXT NOT NULL,
                    owner TEXT NOT NULL DEFAULT '', due TEXT NOT NULL DEFAULT '', at REAL, done INTEGER NOT NULL DEFAULT 0)""",
                 "CREATE TABLE quiet (meeting TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL)",
-                "CREATE VIRTUAL TABLE search USING fts5(meeting UNINDEXED, kind UNINDEXED, ref UNINDEXED, body, tokenize='unicode61 remove_diacritics 2')",
+                INDEX,
                 "ALTER TABLE meetings ADD COLUMN folder TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE meetings ADD COLUMN duration REAL NOT NULL DEFAULT 0",
                 "ALTER TABLE meetings ADD COLUMN jottings TEXT NOT NULL DEFAULT ''",
@@ -183,18 +184,20 @@ class Library:
             self.db.execute("CREATE TABLE known_voices (name TEXT PRIMARY KEY, print BLOB NOT NULL)")
             self.db.execute("ALTER TABLE meetings ADD COLUMN number INTEGER NOT NULL DEFAULT 0")
             self.db.execute("UPDATE meetings SET number=rowid")
-            self.db.execute("DROP TABLE search")
-            self.db.execute("CREATE VIRTUAL TABLE search USING fts5(meeting UNINDEXED, kind UNINDEXED, ref UNINDEXED, body, tokenize='unicode61 remove_diacritics 2')")
-            if ERASES:
-                self.db.execute("INSERT INTO search(search, rank) VALUES ('secure-delete', 1)")
-            self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments")
-            for row in self.db.execute("SELECT id FROM meetings").fetchall():
-                self._index(row["id"])
+            self._new_index()
             self.db.execute("PRAGMA user_version=3")
         self.db.execute("VACUUM")
 
+    def _new_index(self):
+        self.db.execute("DROP TABLE IF EXISTS search")
+        self.db.execute(INDEX)
+        self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments")
+        for row in self.db.execute("SELECT id FROM meetings").fetchall():
+            self._index(row["id"])
+
     def _fourth(self, backup=True):
-        """Fourth layout: a bin, recordings that go on later, and Markdown copies in a folder of the user's choice."""
+        """Fourth layout: a bin, recordings that go on later, and Markdown copies in a folder of the user's choice.
+        The search index is made anew, because the third layout could break it."""
         if backup:
             self._keep_copy(3)
         with self.db:
@@ -203,6 +206,7 @@ class Library:
             self.db.execute("ALTER TABLE meetings ADD COLUMN since REAL NOT NULL DEFAULT 0")          # sound after this still has to be transcribed
             self.db.execute("ALTER TABLE meetings ADD COLUMN copy TEXT NOT NULL DEFAULT ''")          # the Markdown file Hush wrote
             self.db.execute("ALTER TABLE meetings ADD COLUMN auto_title INTEGER NOT NULL DEFAULT 0")          # the model chose the title
+            self._new_index()
             self.db.execute(f"PRAGMA user_version={SCHEMA}")
 
     def _keep_copy(self, version):
@@ -218,7 +222,8 @@ class Library:
                 copy.execute("PRAGMA secure_delete=ON")
                 tables = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 with copy:
-                    for table in ("segments", "tasks", "quiet", "questions", "roster", "search"):
+                    copy.execute("DROP TABLE IF EXISTS search")          # made anew when the copy is ever used, and it may be broken
+                    for table in ("segments", "tasks", "quiet", "questions", "roster"):
                         if table in tables:
                             copy.execute(f"DELETE FROM {table} WHERE meeting=?", (uid,))
                     copy.execute("DELETE FROM meetings WHERE id=?", (uid,))
@@ -240,8 +245,7 @@ class Library:
                         (-row["number"], uid, "\n".join(filter(None, (row["title"], row["notes"], row["jottings"])))))
 
     def _tidy(self):
-        if not ERASES:
-            self.db.execute("INSERT INTO search(search) VALUES ('optimize')")          # rewrites the index without deleted words
+        self.db.execute("INSERT INTO search(search) VALUES ('optimize')")          # rewrites the index without deleted words
 
     def _write_segments(self, uid, segments):
         self.db.execute("DELETE FROM search WHERE rowid IN (SELECT id FROM segments WHERE meeting=?)", (uid,))

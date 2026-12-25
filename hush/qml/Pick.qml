@@ -8,6 +8,7 @@ T.AbstractButton {
     property string value: ""
     property bool bare: false
     signal picked(string id)
+    function choose(id) { menu.close(); p.picked(id) }          // picking may make the rows anew, and a row cannot go on after that
     property string filter: ""
     readonly property bool long_: options.length > 20
     readonly property var rows: filter ? options.filter(o => (o.name + " " + o.id).toLowerCase().indexOf(filter.toLowerCase()) >= 0) : options
@@ -34,7 +35,7 @@ T.AbstractButton {
         onClosed: { find.text = ""; p.filter = "" }
         onOpened: { list.currentIndex = Math.max(0, p.options.findIndex(o => o.id === p.value)); list.positionViewAtIndex(list.currentIndex, ListView.Contain); p.long_ ? find.forceActiveFocus() : list.forceActiveFocus() }
         contentItem: Item {
-          Field { id: find; visible: p.long_; width: parent.width; icon_: "search"; placeholderText: hush.t.find_option; onTextChanged: { p.filter = text; list.currentIndex = 0 } Keys.onDownPressed: list.forceActiveFocus(); onAccepted: if (p.rows.length) { p.picked(p.rows[0].id); menu.close() } }
+          Field { id: find; visible: p.long_; width: parent.width; icon_: "search"; placeholderText: hush.t.find_option; onTextChanged: { p.filter = text; list.currentIndex = 0 } Keys.onDownPressed: list.forceActiveFocus(); onAccepted: if (p.rows.length) p.choose(p.rows[0].id) }
           ListView {
               acceptedButtons: Qt.NoButton
             id: list
@@ -46,8 +47,8 @@ T.AbstractButton {
             Keys.onUpPressed: { decrementCurrentIndex(); positionViewAtIndex(currentIndex, ListView.Contain) }
             Keys.onDownPressed: { incrementCurrentIndex(); positionViewAtIndex(currentIndex, ListView.Contain) }
             T.ScrollBar.vertical: Bar {}
-            Keys.onReturnPressed: { p.picked(p.rows[currentIndex].id); menu.close() }
-            delegate: MenuRow { width: list.width; text: modelData.name; ticked: modelData.id === p.value; sole: true; current: ListView.isCurrentItem; onHoveredChanged: if (hovered) list.currentIndex = index; onClicked: { p.picked(modelData.id); menu.close() } }
+            Keys.onReturnPressed: if (p.rows[currentIndex]) p.choose(p.rows[currentIndex].id)
+            delegate: MenuRow { width: list.width; text: modelData.name; ticked: modelData.id === p.value; sole: true; current: ListView.isCurrentItem; onHoveredChanged: if (hovered) list.currentIndex = index; onClicked: p.choose(modelData.id) }
           }
         }
     }

@@ -60,6 +60,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - Linux records with `parec` and lists with `pactl`; `scripts/check_linux.py` proves it on GitHub, not here.
 - Never read a whole recording into memory: `audio.sound` maps the file and `speech.transcribe_long` works in parts of about ten minutes.
 - The search index finds rows by number: a transcript line has its own id, a meeting's notes have minus `meetings.number`.
+- Never switch on `secure-delete` in the search index: SQLite 3.42, which comes with Python 3.11, breaks the index with it. `library._tidy` rewrites the index after hushing and erasing instead.
 - Whisper segment times stretch over skipped silence. Use word times.
 - Clickable things are `T.AbstractButton`, or a `TapHandler` with `ReleaseWithinBounds`. The default policy drops a click when the pointer drifts 10 px, which touchpads do. Scroll areas have `acceptedButtons: Qt.NoButton` for the same reason.
 - `Main.qml` keeps the way back in `trail` and the way forward in `undone`. Change pages through `win.go`, `win.page` or `hush.open` and both follow by themselves.

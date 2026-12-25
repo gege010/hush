@@ -82,7 +82,7 @@ class Backend(QObject):
         self.engine = Engine()
         self._text = table(self.language)
         # Hundreds of words on the screen read this. A plain dictionary would be copied whole for every one of them.
-        self._words = QQmlPropertyMap(self)
+        self._words = QQmlPropertyMap.create(self)
         self._words.insert(self._text)
         self._query, self._folder = "", ""
         self._seen = {}                    # answers for QML that hold until something changes
@@ -116,7 +116,7 @@ class Backend(QObject):
         # work
         self.jobs, self.job = queue.Queue(), None
         self.turn = threading.Lock()          # held while a job hands in its result, and while something is hushed
-        self._hushes, self._edits = 0, {}
+        self._hushes, self._edits = {}, {}
         self.waiting = []
         self._progress, self._preview = 0.0, ""
         self.downloads = {}
@@ -453,6 +453,7 @@ class Backend(QObject):
         if not row or not self._idle(uid):
             return
         self._take_back(row)
+        self._settle(uid)          # a meeting from a backup may still be marked as unfinished work
         self.lib.update(uid, binned=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), copy="")
         self._left(uid)
         self.binnedOne.emit(uid)
@@ -762,6 +763,9 @@ class Backend(QObject):
         uid = self._uid
         if not self.lib.get(uid):
             return
+        length = audio.duration(self.lib.folder(uid))
+        if length > start:
+            end = min(end, length)          # never into sound that is still to come
         try:
             for path in audio.tracks(self.lib.folder(uid)):
                 audio.silence_file(path, start, end)
@@ -781,7 +785,7 @@ class Backend(QObject):
     def _start_over(self, uid):
         """What a job is making right now may hold words that were just hushed. Its work is thrown away and done again."""
         with self.turn:
-            self._hushes += 1
+            self._hushes[uid] = self._hushes.get(uid, 0) + 1
             job = self.job
             if job and (job.uid == uid or job.kind == "answering"):
                 job.again, self._preview = True, ""
@@ -892,8 +896,11 @@ class Backend(QObject):
         path = Path(source.toLocalFile())
 
         def go(job):
-            count = keep.restore(self.lib, path, self._report)
-            self.on_main(lambda: (self._resume(), self.voicesChanged.emit(), self.say("restore_done", count)))
+            try:
+                count = keep.restore(self.lib, path, self._report)
+            finally:          # a damaged file may still have brought some meetings
+                self.on_main(lambda: (self._resume(), self.voicesChanged.emit()))
+            self.on_main(lambda: self.say("restore_done", count))
         self._queue("restoring", ALL, go)
 
     # Copy to the clipboard, with formatting for Word and mail and plain Markdown for everything else
@@ -1171,8 +1178,9 @@ class Backend(QObject):
 
     def _write(self, job, uid):
         speech.unload()
+        self.lib.update(uid, state="writing")
         meeting, last = self.lib.get(uid), [0.0]
-        hushes, edits = self._hushes, self._edits.get(uid, 0)
+        hushes, edits = self._hushes.get(uid, 0), self._edits.get(uid, 0)
 
         def show(text):
             if time.monotonic() - last[0] > 0.12:
@@ -1186,8 +1194,8 @@ class Backend(QObject):
             row = self.lib.get(uid)
             if not row:
                 return
-            if hushes != self._hushes:
-                return self.writeNotes(uid)
+            if hushes != self._hushes.get(uid, 0):
+                return self.writeNotes(uid)          # does nothing while the job is still there: then it starts over by itself
             if row["title"] in ("", *TEXT["new_meeting"]) and data["title"]:
                 self.lib.update(uid, title=data["title"], auto_title=1)
             self._save_notes(uid, markdown, edits != self._edits.get(uid, 0), rewritten=True)
