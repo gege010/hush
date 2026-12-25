@@ -1,24 +1,28 @@
-"""Speak into any app: a global shortcut starts and stops, the words are typed where the cursor is (Windows)."""
+"""Shortcuts that work from any app, and speaking into any app: the words are typed where the cursor is (Windows)."""
 import ctypes
 import sys
 import threading
 
 # Other apps may already own a shortcut, so the first free one is used.
 HOTKEYS = (("Ctrl+Alt+Space", 0x0002 | 0x0001), ("Ctrl+Alt+Shift+Space", 0x0002 | 0x0001 | 0x0004), ("Ctrl+Win+Shift+Space", 0x0002 | 0x0008 | 0x0004))
+# Three keys together, because Ctrl+Alt with a letter types accents on many keyboards.
+RECORD, OFF_RECORD, HUSH_BACK = ((f"Ctrl+Alt+Shift+{letter}", 0x0002 | 0x0001 | 0x0004, ord(letter)) for letter in "ROH")
 
 
 class Hotkey(threading.Thread):
-    def __init__(self, on_press):
+    """One shortcut. choices: [(name, modifiers, key)], the first free one is used."""
+
+    def __init__(self, on_press, choices=tuple((*keys, 0x20) for keys in HOTKEYS)):
         super().__init__(daemon=True)
-        self.on_press, self.ready, self.ok, self.thread_id = on_press, threading.Event(), False, None
-        self.name = HOTKEYS[0][0]
+        self.on_press, self.choices, self.ready, self.ok, self.thread_id = on_press, choices, threading.Event(), False, None
+        self.name = choices[0][0]
 
     def run(self):
         from ctypes import wintypes as w
         user = ctypes.windll.user32
         self.thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
-        for name, keys in HOTKEYS:
-            if user.RegisterHotKey(None, 1, 0x4000 | keys, 0x20):
+        for name, keys, key in self.choices:
+            if user.RegisterHotKey(None, 1, 0x4000 | keys, key):
                 self.ok, self.name = True, name
                 break
         self.ready.set()

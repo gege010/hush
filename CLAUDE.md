@@ -39,6 +39,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 | `hush/meetings.py`, `detect.py`, `dictate.py`, `roster.py` | Calendar, call detection, dictation, participant names from `extension/` |
 | `hush/system.py` | One running copy, tray exit, start with Windows, updates, problem log |
 | `packaging/`, `Hush.spec` | Inno Setup installer and Linux `.deb`, their real install tests `try_setup.ps1` and `try_linux.sh`, the app build |
+| `hush/keep.py` | Backup and restore in one file, Markdown copies in the user's folder |
 | `hush/export.py`, `share.py` | DOCX, PDF, MD, SRT; webhook, CLI, MCP server |
 | `hush/strings.py` | Every word in the interface, both languages |
 | `hush/qml/` | Interface. Tokens live in `Theme.qml`, color rooms in `rooms.js`; rules in `docs/DESIGN.md`. `Main.qml` draws the window frame, `Command.qml` the command bar, `QuietLine.qml` the line, `Print.qml` the voice print |
@@ -66,6 +67,10 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - A group of choices has one highlight, `Plate.qml`, that glides to the item. Do not give each row its own background. In the command bar the pointer counts only when its position changed.
 - The offscreen platform gives the keyboard to the recording pill. A test that types calls `window.requestActivate()` first.
 - In QML a name such as `onLamp` is read as a signal handler. QML errors are silent unless `QT_FORCE_STDERR_LOGGING=1`.
+- QML reads a property again before any Python slot of the same signal runs. Lists and the open meeting are cached, so properties use `listsRead` and `meetingRead`, sent after the cache is emptied. In Python keep emitting `changed` and `meetingChanged`.
+- A `QMimeData` made in Python crashes when Hush closes. `_to_clipboard` lets Qt make it.
+- Thrown-away meetings stay in the table with `binned` set. A new query over meetings must skip them. `since` is where a recording went on; only sound after it is transcribed.
+- Markdown copies live outside the library, so everything that hushes, erases or renames must go through `_copy_soon` or `keep.drop_copy`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
 - `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.
 - Closing the window only hides it. To end Hush use `QGuiApplication.exit()`: `quit()` asks the window, which refuses.

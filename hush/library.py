@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from uuid import uuid4
 
-SCHEMA = 3
+SCHEMA = 4
 ERASES = sqlite3.sqlite_version_info >= (3, 42)          # the search index can overwrite deleted words by itself
 STAMP = re.compile(r"^\[(?:(\d+):)?(\d+):(\d\d)\]\s*(?:([^·\n]{1,60}?) · )?(.*)$")
 WORD = re.compile(r"\w+", re.UNICODE)
@@ -51,6 +51,31 @@ def render_transcript(segments):
                      for s in segments)
 
 
+FILLERS = re.compile(r"(?:u+m+|u+h+|u+h+m+|e+h+m*|e+m{2,}|h+m+|m{2,}|a+h+m+)\Z", re.I)
+STUTTERS = set("""yang di ke dan kita saya aku kami untuk dengan jadi kalau karena dari akan bisa tapi atau pada adalah
+the a an i we you it is and to of in he she they but so my for if with are was can will i'm it's we're""".split())
+
+
+def fluent(text):
+    """The same words without um, eh and small words said twice. Only for Indonesian and English: "um" is a real word elsewhere."""
+    out = []
+    for word in text.split():
+        core = word.strip(",.;:!?…-\"'()").lower()
+        if FILLERS.match(core):
+            if out and word[-1] in ".?!":
+                out[-1] = out[-1].rstrip(",") + (word[-1] if out[-1][-1] not in ".?!" else "")
+            elif out:
+                out[-1] = out[-1].rstrip(",") or out[-1]
+        elif out and core in STUTTERS and out[-1].strip(",.…-").lower() == core and out[-1][-1] not in ".?!":
+            out[-1] = out[-1][0] + word[1:]
+        else:
+            out.append(word)
+    if not out:
+        return text          # nothing but "hmm" is still something that was said
+    out[0] = out[0][0].upper() + out[0][1:] if text.lstrip()[:1].isupper() else out[0]
+    return " ".join(out)
+
+
 def without(markdown, start, end, lost):
     """Notes without what was said between start and end: lines that point there, and sentences with words said only there."""
     out = []
@@ -89,8 +114,11 @@ class Library:
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version >= SCHEMA:
             return
+        if version == 3:
+            return self._fourth()
         if version == 2:
-            return self._third()
+            self._third()
+            return self._fourth(backup=False)
         legacy = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='meetings'").fetchone()
         if legacy:
             copy = sqlite3.connect(self.root / "library.v1-backup.sqlite3")
@@ -124,14 +152,13 @@ class Library:
                                     [(row["id"], s["start"], s["end"], s["speaker"], s["text"]) for s in parse_transcript(row["transcript"] or "")])
             self.db.execute("PRAGMA user_version=2")
         self._third(backup=False)
+        self._fourth(backup=False)
 
     def _third(self, backup=True):
         """Third layout: notes can be brought back, voices can be remembered, deleted text leaves no trace, and the search
         index finds its own rows by number, so saving stays quick however large the library is."""
         if backup:
-            copy = self.root / "library.v2-backup.sqlite3"
-            copy.unlink(missing_ok=True)
-            self.db.execute("VACUUM INTO ?", (str(copy),))          # a clean copy, without remains of deleted text
+            self._keep_copy(2)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute("ALTER TABLE meetings ADD COLUMN notes_before TEXT NOT NULL DEFAULT ''")
@@ -145,8 +172,24 @@ class Library:
             self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments")
             for row in self.db.execute("SELECT id FROM meetings").fetchall():
                 self._index(row["id"])
-            self.db.execute(f"PRAGMA user_version={SCHEMA}")
+            self.db.execute("PRAGMA user_version=3")
         self.db.execute("VACUUM")
+
+    def _fourth(self, backup=True):
+        """Fourth layout: a bin, recordings that go on later, and Markdown copies in a folder of the user's choice."""
+        if backup:
+            self._keep_copy(3)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute("ALTER TABLE meetings ADD COLUMN binned TEXT NOT NULL DEFAULT ''")          # when it was thrown away
+            self.db.execute("ALTER TABLE meetings ADD COLUMN since REAL NOT NULL DEFAULT 0")          # sound after this still has to be transcribed
+            self.db.execute("ALTER TABLE meetings ADD COLUMN copy TEXT NOT NULL DEFAULT ''")          # the Markdown file Hush wrote
+            self.db.execute(f"PRAGMA user_version={SCHEMA}")
+
+    def _keep_copy(self, version):
+        copy = self.root / f"library.v{version}-backup.sqlite3"
+        copy.unlink(missing_ok=True)
+        self.db.execute("VACUUM INTO ?", (str(copy),))          # a clean copy, without remains of deleted text
 
     def _forget_in_backups(self, uid):
         """A safety copy must not keep what the user erased."""
@@ -210,7 +253,7 @@ class Library:
         return dict(row) if row else None
 
     def update(self, uid, **fields):
-        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform", "notes_before"}
+        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform", "notes_before", "created", "binned", "since", "copy"}
         if not fields or not fields.keys() <= allowed:
             raise ValueError("unknown field")
         with self.lock, self.db:
@@ -231,9 +274,10 @@ class Library:
         self._forget_in_backups(uid)
         shutil.rmtree(self.folder(uid), ignore_errors=True)
 
-    def list(self, query="", folder=None, limit=-1):
-        sql, args = "SELECT id,title,platform,created,folder,duration,state,notes,length(transcript) AS spoken FROM meetings", []
-        where = []
+    def list(self, query="", folder=None, limit=-1, binned=False):
+        """Newest first. notes holds only the beginning, enough for a summary line."""
+        sql, args = "SELECT id,title,platform,created,folder,duration,state,substr(notes,1,700) AS notes,length(transcript) AS spoken,binned FROM meetings", []
+        where = ["binned<>''" if binned else "binned=''"]
         if query.strip():
             terms = [w for w in WORD.findall(query)]
             if not terms:
@@ -244,14 +288,13 @@ class Library:
         if folder:
             where.append("folder=?")
             args.append(folder)
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+        sql += " WHERE " + " AND ".join(where)
         with self.lock:
             return [dict(r) for r in self.db.execute(sql + " ORDER BY created DESC, rowid DESC LIMIT ?", (*args, limit))]
 
     def folders(self):
         with self.lock:
-            return [r[0] for r in self.db.execute("SELECT DISTINCT folder FROM meetings WHERE folder<>'' ORDER BY folder COLLATE NOCASE")]
+            return [r[0] for r in self.db.execute("SELECT DISTINCT folder FROM meetings WHERE folder<>'' AND binned='' ORDER BY folder COLLATE NOCASE")]
 
     # Transcript --------------------------------------------------------------
 
@@ -294,6 +337,14 @@ class Library:
             self.update(uid, **fields)
         return count
 
+    def set_speaker(self, uid, segment_id, name):
+        """Say who spoke one line, and leave the others."""
+        with self.lock, self.db:
+            self.db.execute("UPDATE segments SET speaker=? WHERE id=? AND meeting=?", (name, segment_id, uid))
+            self.db.execute("DELETE FROM search WHERE rowid IN (SELECT id FROM segments WHERE id=? AND meeting=?)", (segment_id, uid))
+            self.db.execute("INSERT INTO search(rowid,meeting,kind,ref,body) SELECT id,meeting,'segment',id,speaker||' '||text FROM segments WHERE id=? AND meeting=?", (segment_id, uid))
+            self.db.execute("UPDATE meetings SET transcript=? WHERE id=?", (render_transcript(self.segments(uid)), uid))
+
     def rename_speaker(self, uid, old, new):
         rows = self.segments(uid)
         for row in rows:
@@ -332,7 +383,7 @@ class Library:
                                 [(uid, t["text"], t.get("owner", ""), t.get("due", ""), t.get("at"), int(t.get("done", False))) for t in tasks])
 
     def tasks(self, uid=None, open_only=False):
-        sql = "SELECT t.*, m.title, m.created FROM tasks t JOIN meetings m ON m.id=t.meeting WHERE 1"
+        sql = "SELECT t.*, m.title, m.created FROM tasks t JOIN meetings m ON m.id=t.meeting WHERE m.binned=''"
         args = []
         if uid:
             sql += " AND t.meeting=?"
@@ -384,7 +435,7 @@ class Library:
         if not terms:
             return []
         sql = """SELECT s.id, s.meeting, s.start, bm25(search) AS score FROM search JOIN segments s ON s.id=search.ref
-                 JOIN meetings m ON m.id=s.meeting WHERE search MATCH ? AND kind='segment'"""
+                 JOIN meetings m ON m.id=s.meeting WHERE search MATCH ? AND kind='segment' AND m.binned=''"""
         args = [" OR ".join(f'"{t}"*' for t in terms)]
         if uid:
             sql += " AND s.meeting=?"

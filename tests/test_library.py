@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from hush import export
-from hush.library import Library, clock, parse_transcript, seconds
+from hush.library import clock, fluent, Library, parse_transcript, seconds
 from sample import NOTES, TALK
 
 
@@ -70,6 +70,8 @@ class LibraryTests(unittest.TestCase):
         uid = lib.new("Lama")
         with lib.db:
             lib.db.execute("DROP TABLE known_voices")
+            for name in ("binned", "since", "copy"):
+                lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
             lib.db.execute("ALTER TABLE meetings DROP COLUMN notes_before")
             lib.db.execute("ALTER TABLE meetings DROP COLUMN number")
             lib.db.execute("PRAGMA user_version=2")
@@ -79,6 +81,41 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual((lib.get(uid)["title"], lib.get(uid)["notes_before"], lib.known_voices()), ("Lama", "", {"Rani": [0.5, -0.25]}))
         self.assertTrue((self.root / "library.v2-backup.sqlite3").exists())
         self.assertEqual(len(lib.list("lama")), 1)
+        with lib.db:
+            for name in ("binned", "since", "copy"):
+                lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
+            lib.db.execute("PRAGMA user_version=3")
+        lib.close()
+        lib = Library(self.root)
+        self.assertEqual((lib.get(uid)["binned"], lib.get(uid)["since"], [m["title"] for m in lib.list("lama")]), ("", 0, ["Lama"]))
+        self.assertTrue((self.root / "library.v3-backup.sqlite3").exists())
+        lib.close()
+
+    def test_the_bin_hides_a_meeting_everywhere(self):
+        lib = Library(self.root)
+        uid = lib.new("Rapat kodezebra", folder="Rahasia")
+        lib.set_segments(uid, parse_transcript("[00:01] A · Bicara kodezebra"))
+        lib.set_tasks(uid, [{"text": "Beli kodezebra"}])
+        lib.update(uid, binned="2026-01-01 00:00:00")
+        self.assertEqual((lib.list(), lib.list("kodezebra"), lib.folders(), lib.tasks(), lib.matching_segments(["kodezebra"])), ([], [], [], [], []))
+        self.assertEqual([m["id"] for m in lib.list(binned=True)], [uid])
+        lib.update(uid, binned="")
+        self.assertEqual((len(lib.list("kodezebra")), lib.folders(), len(lib.tasks())), (1, ["Rahasia"], 1))
+        lib.close()
+
+    def test_a_tidy_transcript_loses_only_noise(self):
+        for said, shown in (("Um, so we, uh, need the the plan.", "So we need the plan."), ("Eh, kita kita mau, hmm, rilis.", "Kita mau rilis."), ("I went there, uh.", "I went there."),
+                            ("Hmm.", "Hmm."), ("Ini untuk orang orang itu.", "Ini untuk orang orang itu."), ("Tidak. Tidak bisa.", "Tidak. Tidak bisa."), ("Yes, I. I agree", "Yes, I. I agree"), ("", "")):
+            self.assertEqual(fluent(said), shown)
+
+    def test_one_line_can_get_another_speaker(self):
+        lib = Library(self.root)
+        uid = lib.new("Suara")
+        lib.set_segments(uid, parse_transcript("[00:01] A · Satu\n[00:05] A · Dua"))
+        lib.set_speaker(uid, lib.segments(uid)[1]["id"], "Budi")
+        self.assertEqual([r["speaker"] for r in lib.segments(uid)], ["A", "Budi"])
+        self.assertIn("Budi · Dua", lib.get(uid)["transcript"])
+        self.assertEqual(len(lib.list("budi")), 1)
         lib.close()
 
     def test_a_misheard_word_is_corrected_everywhere(self):

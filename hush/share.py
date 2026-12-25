@@ -28,10 +28,10 @@ def read(db_path, query="", uid=None):
     connection.row_factory = sqlite3.Row
     try:
         if uid:
-            row = connection.execute("SELECT id,title,platform,created,folder,transcript,notes,jottings FROM meetings WHERE id=?", (uid,)).fetchone()
-            return dict(row) if row else {}
+            row = connection.execute("SELECT id,title,platform,created,folder,transcript,notes,jottings FROM meetings WHERE id=? AND binned=''", (uid,)).fetchone()
+            return dict(row) | {"link": f"hush://meeting/{uid}"} if row else {}
         return [dict(r) for r in connection.execute("""SELECT id,title,platform,created,folder FROM meetings
-            WHERE instr(lower(title||' '||transcript||' '||notes),lower(?))>0 ORDER BY created DESC LIMIT 100""", (query,))]
+            WHERE binned='' AND instr(lower(title||' '||transcript||' '||notes),lower(?))>0 ORDER BY created DESC LIMIT 100""", (query,))]
     finally:
         connection.close()
 
@@ -41,7 +41,7 @@ def tasks(db_path):
     connection.row_factory = sqlite3.Row
     try:
         return [dict(r) for r in connection.execute("""SELECT t.text,t.owner,t.due,m.title AS meeting,m.id AS meeting_id FROM tasks t
-            JOIN meetings m ON m.id=t.meeting WHERE t.done=0 ORDER BY m.created DESC""")]
+            JOIN meetings m ON m.id=t.meeting WHERE t.done=0 AND m.binned='' ORDER BY m.created DESC""")]
     finally:
         connection.close()
 
@@ -110,10 +110,14 @@ def main(argv=None):
     sub.add_parser("search").add_argument("query", nargs="?", default="")
     sub.add_parser("get").add_argument("id")
     sub.add_parser("tasks")
+    sub.add_parser("backup", help="write everything to one file").add_argument("file", type=Path)
     sub.add_parser("mcp").add_argument("--allow-changes", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "mcp":
         return serve(args.db, args.allow_changes)
+    if args.command == "backup":
+        from .keep import backup
+        return backup(args.db, args.file)
     value = tasks(args.db) if args.command == "tasks" else read(args.db, getattr(args, "query", ""), getattr(args, "id", None))
     print(json.dumps(value, ensure_ascii=False, indent=2))
 

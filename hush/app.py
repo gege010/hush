@@ -41,7 +41,7 @@ def build(root=None, background=True, quiet=False):
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QFont, QFontDatabase, QGuiApplication, QIcon
     from PySide6.QtQml import QQmlApplicationEngine
-    from . import paths
+    from . import paths, system
     app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
     app.setOrganizationName("Hush")
     app.setApplicationName("Hush")
@@ -63,6 +63,15 @@ def build(root=None, background=True, quiet=False):
         raise SystemExit("The interface could not be loaded.")
     window = engine.rootObjects()[0]
     native_frame(window, backend)
+
+    def curtain():
+        on = backend.setting("private_screen")
+        if on != curtain.on:
+            curtain.on = on
+            system.hide_from_screens(app.allWindows(), on)
+    curtain.on = False
+    backend.settingsChanged.connect(curtain)
+    curtain()
     app.aboutToQuit.connect(backend.shutdown)
     return app, engine, backend
 
@@ -82,7 +91,8 @@ def main():
     first = QGuiApplication(sys.argv[:1])
     if "--quit" in sys.argv:
         return system.quit_running()
-    if system.knock() is not None:          # two copies must not share one library
+    link = next((uid for a in sys.argv[1:] if (uid := system.linked(a))), "")
+    if system.knock(b"open " + link.encode() if link else b"show") is not None:          # two copies must not share one library
         return 0
     system.keep_log()
     first.setQuitOnLastWindowClosed(False)          # Main.qml decides: closing may only hide the window
@@ -95,10 +105,14 @@ def main():
             from PySide6.QtCore import QTimer
             QTimer.singleShot(50, lambda: first.exit(0))          # quit() would ask the window, which only hides
         elif word != b"alive":
+            if word.startswith(b"open "):
+                backend.follow(word[5:].decode("ascii", "ignore"))
             backend.shown.emit()
         return b"ok"
     door = system.open_door(answer)
     window = engine.rootObjects()[0]
+    if link:
+        backend.follow(link)
     first.commitDataRequest.connect(lambda _: window.setProperty("leaving", True))          # Windows is signing out
     code = first.exec()
     door.close()

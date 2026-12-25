@@ -6,6 +6,7 @@ In version 1:
 - One frame drawn by Hush, six rooms by day and night, own lamp colour, line styles, reading typefaces and sizes, command bar, meeting covers, marked moments, talk share, one speaker at a time, transcribe again with other choices, 100 languages or a mix, own note styles, web page export, MCP changes with permission, update check.
 - Windows installer and macOS disk image, updates from inside the app, tray and start with Windows, Parakeet beside Whisper, problem log, a third less disk space and a faster start.
 - Linux package, remembered voices, headset changes while recording, long meetings without filling the memory, erased words gone from every copy, correct a word everywhere, bring back earlier notes, ticked tasks survive a rewrite, recordings that expire, recording that starts by itself.
+- A bin, one-file backup and restore, Markdown copies in a folder, recording on in a finished meeting, recordings that survive sleep, shortcuts from any app, hiding from screen shares, find in a transcript, tidy transcripts, one line to another speaker, meeting links, changed dates, and a large library that answers several times faster.
 
 Next, roughly in order:
 

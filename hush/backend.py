@@ -13,9 +13,9 @@ import time
 from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Property, Signal, Slot, Qt
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
-from . import __version__, ask, audio, catalog, detect, dictate, export, hardware, meetings, net, notes, paths, share, speech, system, voices
+from . import __version__, ask, audio, catalog, detect, dictate, export, hardware, keep, meetings, net, notes, paths, share, speech, system, voices
 from .engine import Engine
-from .library import Library, clock, parse_transcript, seconds
+from .library import Library, clock, fluent, parse_transcript, seconds
 from .roster import RosterBridge, meeting_room
 from .strings import TEXT, table
 
@@ -23,8 +23,10 @@ DEFAULTS = {"ui_language": "", "appearance": "system", "name": "", "auto_notes":
             "notes_language": "auto", "template": "general", "custom_style": "", "vocabulary": "", "diarize": True, "live": True, "detect": True,
             "auto_stop": True, "keep_audio": True, "dictation": False, "calendar": "", "hook_url": "", "mic": "", "speaker": "", "setup_seen": False,
             "room": "library", "hue": "", "line": "silk", "reader": "sans", "size": "m", "slim": False, "calm": False, "shelf": True, "custom_templates": "[]", "mcp_changes": False,
-            "auto_record": False, "audio_days": "", "background": True, "updates": True, "told_tray": False, "window": ""}
-ALL = "*"
+            "auto_record": False, "audio_days": "", "background": True, "updates": True, "told_tray": False, "window": "",
+            "fluent": True, "shortcuts": True, "private_screen": False, "copies": ""}
+ALL, BIN = "*", "::bin"
+BIN_DAYS = 30
 
 
 def local_time(stamp):
@@ -40,6 +42,10 @@ class Job:
 class Backend(QObject):
     changed = Signal()              # library content
     meetingChanged = Signal()
+    # QML reads again before any Python slot of the same signal runs, so it listens to these two, sent once the old answers are gone.
+    listsRead = Signal()
+    meetingRead = Signal()
+    segmentsChanged = Signal()      # only when lines of the open transcript really changed
     recordingChanged = Signal()
     linesChanged = Signal()
     levelChanged = Signal()
@@ -57,6 +63,8 @@ class Backend(QObject):
     updateChanged = Signal()
     shown = Signal()                # bring the window forward
     toast = Signal(str, arguments=["message"])
+    binnedOne = Signal(str, arguments=["uid"])      # offer to undo
+    ready = Signal(str, str, arguments=["uid", "title"])      # notes are written
     opened = Signal(str, arguments=["uid"])
     seek = Signal(float, arguments=["seconds"])
     _run = Signal(object)
@@ -70,6 +78,11 @@ class Backend(QObject):
         self.engine = Engine()
         self._text = table(self.language)
         self._query, self._folder = "", ""
+        self._seen = {}                    # answers for QML that hold until something changes
+        self._changes = 0
+        self.changed.connect(self._forget_seen)
+        self._lines, self._lines_of = [], ()
+        self.meetingChanged.connect(self._read_lines)
         self._uid = ""
         self._languages = None
         self._update = {"state": "", "version": "", "progress": 0.0}
@@ -98,7 +111,12 @@ class Backend(QObject):
         self.waiting = []
         self._progress, self._preview = 0.0, ""
         self.downloads = {}
-        self.hotkey = None
+        self.hotkey, self.shortcuts = None, []
+        self._to_copy = set()
+        self.copier = QTimer(self)
+        self.copier.setSingleShot(True)
+        self.copier.setInterval(1200)
+        self.copier.timeout.connect(self._write_copies)
         self.closing = False
         self.worker = threading.Thread(target=self._work, daemon=True)
         self.worker.start()
@@ -107,6 +125,11 @@ class Backend(QObject):
         self.watch.timeout.connect(self._watch)
         if start_background:
             self._follow_devices()
+            for left in self.lib.root.glob(".backup-*"):          # a backup that was cut off
+                shutil.rmtree(left, ignore_errors=True)
+            self.recordingChanged.connect(self._stay_awake)
+            self.jobChanged.connect(self._stay_awake)
+            self._listen_shortcuts()
             self.watch.start()
             QTimer.singleShot(300, self._resume)
             QTimer.singleShot(600, self.refreshCalendar)
@@ -172,7 +195,7 @@ class Backend(QObject):
 
     @Property("QVariantMap", notify=settingsChanged)
     def settings(self):
-        return {key: self.setting(key) for key in DEFAULTS} | {"ui": self.language, "hotkey": self.hotkey.name if self.hotkey else dictate.HOTKEYS[0][0], "can_dictate": dictate.supported(),
+        return {key: self.setting(key) for key in DEFAULTS} | {"ui": self.language, "hotkey": self.hotkey.name if self.hotkey else dictate.HOTKEYS[0][0], "can_dictate": dictate.supported(), "can_hide": system.can_hide(), "can_link": system.can_link(),
                                                               "can_detect": detect.supported(),
                                                               "resident": self.resident, "can_autostart": system.can_autostart(), "autostart": system.can_autostart() and system.autostart()}
 
@@ -190,6 +213,10 @@ class Backend(QObject):
             self._listen_hotkey(bool(value))
         if key == "calendar":
             self.refreshCalendar()
+        if key == "shortcuts":
+            self._listen_shortcuts()
+        if key == "fluent":
+            self.meetingChanged.emit()
         if key == "audio_days":
             self._drop_old_audio()
         self.settingsChanged.emit()
@@ -279,13 +306,32 @@ class Backend(QObject):
                 "day": self._day(moment), "time": moment.strftime("%H:%M" if self.language == "id" else "%I:%M %p").lstrip("0" if self.language == "en" else ""),
                 "length": clock(meeting["duration"]) if meeting["duration"] else "", "summary": export.STAMP.sub("", first).strip(), "state": self._text.get(state, "")}
 
-    @Property("QVariantList", notify=changed)
-    def meetings(self):
-        return [self._row(m) for m in self.lib.list(self._query, self._folder or None)]
+    def _forget_seen(self):
+        self._seen.clear()
+        self._changes += 1
+        self.listsRead.emit()
 
-    @Property("QVariantList", notify=changed)
+    @Property(int, notify=listsRead)
+    def changes(self):
+        return self._changes
+
+    @Property(int, notify=listsRead)
+    def openTasks(self):
+        return sum(not t["done"] for t in self.tasks)
+
+    def _once(self, name, make):
+        """QML asks for the same list from many places. Work it out once per change."""
+        if name not in self._seen:
+            self._seen[name] = make()
+        return self._seen[name]
+
+    @Property("QVariantList", notify=listsRead)
+    def meetings(self):
+        return self._once("meetings", lambda: [self._row(m) for m in self.lib.list(self._query, self._folder if self._folder not in ("", BIN) else None, binned=self._folder == BIN)])
+
+    @Property("QVariantList", notify=listsRead)
     def recent(self):
-        return [self._row(m) for m in self.lib.list(limit=6)]
+        return self._once("recent", lambda: [self._row(m) for m in self.lib.list(limit=6)])
 
     @Slot(float, result=str)
     def stamp(self, seconds_):
@@ -294,12 +340,13 @@ class Backend(QObject):
     @Slot(str, result="QVariantList")
     def print(self, uid):
         """The voice print of a meeting: 40 pairs of loudness and speaker. Cached until its transcript or sound changes."""
-        row = self.lib.get(uid)
+        with self.lib.lock:
+            row = self.lib.db.execute("SELECT state, duration, length(transcript) AS spoken FROM meetings WHERE id=?", (uid,)).fetchone()
         if not row or row["state"] == "recording":
             return []
         folder = self.lib.folder(uid)
         cached = folder / "peaks.json"
-        key = (len(row["transcript"]), row["duration"], cached.stat().st_mtime if cached.exists() else 0, hash(row["transcript"]))
+        key = (row["spoken"], row["duration"], cached.stat().st_mtime if cached.exists() else 0)          # the print shows lengths, not words
         if uid in self._prints and self._prints[uid][0] == key:
             return self._prints[uid][1]
         rows = self.lib.segments(uid)
@@ -325,7 +372,7 @@ class Backend(QObject):
         found, words = self.lib.list(query, limit=30 if query.strip() else 6), query.casefold().split()
         # What is typed is usually a title, so those come before meetings that only mention it.
         found.sort(key=lambda m: not all(w in (m["title"] or "").casefold() for w in words))
-        return [self._row(m) for m in found[:6]]
+        return [self._row(m) | {"inside": not all(w in (m["title"] or "").casefold() for w in words)} for m in found[:6]]
 
     @Slot()
     def refresh(self):
@@ -336,12 +383,20 @@ class Backend(QObject):
             self.meetingChanged.emit()
         self._stamp = stamp
 
-    @Property("QStringList", notify=changed)
+    @Property("QStringList", notify=listsRead)
     def folders(self):
-        return self.lib.folders()
+        return self._once("folders", self.lib.folders)
 
-    @Property("QVariantList", notify=changed)
+    @Property(int, notify=listsRead)
+    def binned(self):
+        """How many meetings lie in the bin."""
+        return self._once("binned", lambda: len(self.lib.list(binned=True)))
+
+    @Property("QVariantList", notify=listsRead)
     def tasks(self):
+        return self._once("tasks", self._tasks)
+
+    def _tasks(self):
         positions, rows = {}, []
         for row in sorted(self.lib.tasks(), key=lambda r: r["id"]):
             index = positions[row["meeting"]] = positions.get(row["meeting"], -1) + 1
@@ -362,23 +417,62 @@ class Backend(QObject):
 
     @Slot(str, str)
     def move(self, uid, folder):
-        self.lib.update(uid, folder=folder.strip())
+        self.lib.update(uid, folder="" if folder.strip() == BIN else folder.strip())
+        self._copy_soon(uid)
         self.changed.emit()
         self.meetingChanged.emit()
 
+    def _idle(self, uid):
+        return uid != self.rec_uid and uid not in self.waiting and not (self.job and self.job.uid == uid)
+
     @Slot(str)
     def remove(self, uid):
-        if uid == self.rec_uid or (self.job and self.job.uid == uid):
+        """Into the bin, from where it can come back for thirty days."""
+        row = self.lib.get(uid)
+        if not row or not self._idle(uid):
             return
-        self.lib.delete(uid)
-        if uid == self._uid:
+        keep.drop_copy(row)
+        self.lib.update(uid, binned=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), copy="")
+        self._left(uid)
+        self.binnedOne.emit(uid)
+
+    @Slot(str)
+    def restore(self, uid):
+        if self.lib.get(uid):
+            self.lib.update(uid, binned="")
+            self._copy_soon(uid)
+            self.changed.emit()
+            self.meetingChanged.emit()
+
+    @Slot(str)
+    def erase(self, uid):
+        """Gone for good: sound, words, notes, and what safety copies hold."""
+        row = self.lib.get(uid)
+        if row and self._idle(uid):
+            keep.drop_copy(row)
+            self.lib.delete(uid)
+            self._left(uid)
+
+    @Slot()
+    def emptyBin(self):
+        for row in self.lib.list(binned=True):
+            self.lib.delete(row["id"])
+        self._left(self._uid if not self.lib.get(self._uid) else "")
+
+    def _left(self, uid):
+        if uid and uid == self._uid:
             self._uid = ""
         self.changed.emit()
         self.meetingChanged.emit()
 
+    @property
+    def _shelf(self):
+        """The folder a new meeting belongs to."""
+        return "" if self._folder == BIN else self._folder
+
     @Slot(result=str)
     def blank(self):
-        uid = self.lib.new(self._text["new_meeting"], folder=self._folder)
+        uid = self.lib.new(self._text["new_meeting"], folder=self._shelf)
         self.changed.emit()
         self.open(uid)
         return uid
@@ -396,7 +490,13 @@ class Backend(QObject):
 
     @Slot(str, result=bool)
     def exists(self, uid):
-        return bool(self.lib.get(uid))
+        row = self.lib.get(uid)
+        return bool(row and not row["binned"])
+
+    @Slot(str)
+    def follow(self, uid):
+        """A hush:// link was opened."""
+        self.open(uid) if self.lib.get(uid) else self.say("link_gone")
 
     @Slot(str, result=str)
     def titleOf(self, uid):
@@ -410,22 +510,48 @@ class Backend(QObject):
         if at >= 0:
             self.seek.emit(at)
 
-    @Property("QVariantMap", notify=meetingChanged)
+    @Property("QVariantMap", notify=meetingRead)
     def meeting(self):
+        return self._once("meeting", self._meeting)
+
+    def _shown(self, rows):
+        """Transcript lines as the user reads them."""
+        if not self.setting("fluent") or not notes.guess_language(" ".join(r["text"] for r in rows[:400]), ""):
+            return rows
+        return [r | {"text": fluent(r["text"])} for r in rows]
+
+    def _read_lines(self):
+        """The transcript is by far the largest part, so the window gets it again only when it changed."""
+        self._seen.pop("meeting", None)
+        rows = self.lib.segments(self._uid) if self._uid else []
+        key = (self._uid, self.setting("fluent"), [(r["id"], r["speaker"], r["text"]) for r in rows])
+        if key != self._lines_of:
+            self._lines_of = key
+            self._set_lines(rows)
+        self.meetingRead.emit()
+
+    def _set_lines(self, rows):
+        speakers = {name: i for i, name in enumerate(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))}
+        self._lines = [{"id": r["id"], "start": r["start"], "end": r["end"], "clock": clock(r["start"]), "speaker": r["speaker"], "text": s["text"], "raw": r["text"],
+                        "voice": speakers.get(r["speaker"], -1)} for r, s in zip(rows, self._shown(rows))]
+        self.segmentsChanged.emit()
+
+    @Property("QVariantList", notify=segmentsChanged)
+    def segments(self):
+        return self._lines
+
+    def _meeting(self):
         row = self.lib.get(self._uid) if self._uid else None
         if not row:
             return {}
         folder = self.lib.folder(self._uid)
         files = audio.tracks(folder)
-        rows = self.lib.segments(self._uid)
-        speakers = list(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))
         return self._row(row) | {
+            "binned": bool(row["binned"]), "created": local_time(row["created"]).strftime("%Y-%m-%d %H:%M"),
             "notes": row["notes"], "jottings": row["jottings"], "jot_html": export.inline(row["jottings"], "at:", "MUTED").replace("\n", "<br>"),
             "marks": [seconds(s) for s in export.STAMP.findall(row["jottings"])], "stale": bool(row["stale"]), "duration": row["duration"], "raw_title": row["title"],
             "blocks": [{"kind": k, "text": export.inline(t, "at:", "MUTED"), "done": d} for k, t, d in export.blocks(row["notes"])],
-            "segments": [{"id": r["id"], "start": r["start"], "end": r["end"], "clock": clock(r["start"]), "speaker": r["speaker"], "text": r["text"],
-                          "voice": speakers.index(r["speaker"]) if r["speaker"] else -1} for r in rows],
-            "speakers": speakers, "people": self.lib.people(self._uid), "quiet": self.lib.quiet(self._uid),
+            "speakers": list(dict.fromkeys(r["speaker"] for r in self._lines if r["speaker"])), "people": self.lib.people(self._uid), "quiet": self.lib.quiet(self._uid),
             "can_undo": bool(row["notes_before"].strip()),
             "audio": [QUrl.fromLocalFile(str(p)).toString() for p in files], "has_audio": bool(files),
             "peaks": self._peaks(self._uid, files), "busy": bool(self.job and self.job.uid == self._uid) or self._uid in self.waiting}
@@ -449,13 +575,34 @@ class Backend(QObject):
         row = self.lib.get(uid)
         if row and title.strip() and title.strip() != row["title"]:
             self.lib.update(uid, title=title.strip())
+            self._copy_soon(uid)
+            self.changed.emit()
+            self.meetingChanged.emit()
+
+    @Slot(str, str)
+    def setDate(self, uid, text):
+        """An imported recording may be from another day."""
+        try:
+            moment = datetime.strptime(text.strip(), "%Y-%m-%d %H:%M").astimezone(timezone.utc)
+        except (ValueError, OSError, OverflowError):
+            return self.say("bad_date")
+        if self.lib.get(uid):
+            self.lib.update(uid, created=moment.strftime("%Y-%m-%d %H:%M:%S"))
+            self._copy_soon(uid)
             self.changed.emit()
             self.meetingChanged.emit()
 
     @Slot(str, str)
     def setJottings(self, uid, text):
-        if self.lib.get(uid):
-            self.lib.update(uid, jottings=text)
+        """The user's own notes. During a recording this runs with every pause in typing, so it stays quiet."""
+        row = self.lib.get(uid)
+        if not row or row["jottings"] == text:
+            return
+        self.lib.update(uid, jottings=text)
+        if uid != self.rec_uid:
+            self.lib.update(uid, stale=int(bool(row["notes"])))
+            self._copy_soon(uid)
+            self.meetingChanged.emit()
 
     def _save_notes(self, uid, markdown, stale=False, rewritten=False):
         old = (self.lib.get(uid) or {}).get("notes") or ""
@@ -464,6 +611,7 @@ class Backend(QObject):
             self.lib.update(uid, notes_before=old)
         self.lib.update(uid, notes=markdown, stale=int(stale))
         self.lib.set_tasks(uid, notes.tasks_from(markdown))
+        self._copy_soon(uid)
         self.changed.emit()
         if uid == self._uid:
             self.meetingChanged.emit()
@@ -493,7 +641,16 @@ class Backend(QObject):
         self.lib.edit_segment(self._uid, segment, text)
         if self.lib.get(self._uid)["notes"]:
             self.lib.update(self._uid, stale=1)
+        self._copy_soon(self._uid)
         self.meetingChanged.emit()
+
+    @Slot(int, str)
+    def setSpeaker(self, segment, name):
+        """One line was given to the wrong person."""
+        if name.strip():
+            self.lib.set_speaker(self._uid, segment, name.strip())
+            self._copy_soon(self._uid)
+            self.meetingChanged.emit()
 
     @Slot(str, str, bool)
     def replaceWord(self, old, new, learn):
@@ -507,6 +664,7 @@ class Backend(QObject):
         words = [w.strip() for w in self.setting("vocabulary").split(",") if w.strip()]
         if learn and new.casefold() not in map(str.casefold, words):
             self.set("vocabulary", ", ".join([*words, new]))
+        self._copy_soon(uid)
         self.changed.emit()
         self.meetingChanged.emit()
         self.say("replaced", count) if count else self.say("replaced_none", old)
@@ -544,6 +702,7 @@ class Backend(QObject):
     def renameSpeaker(self, old, new):
         if new.strip() and old != new.strip():
             self.lib.rename_speaker(self._uid, old, new.strip())
+            self._copy_soon(self._uid)
             self.meetingChanged.emit()
 
     @Slot(float, float)
@@ -558,10 +717,96 @@ class Backend(QObject):
         self.lib.hush(uid, start, end)
         (self.lib.folder(uid) / "peaks.json").unlink(missing_ok=True)
         self.lib.forget_questions(uid)
+        self._to_copy.add(uid)
+        self._write_copies()          # at once: the copy outside the library must forget it too
         self.changed.emit()
         self.meetingChanged.emit()
         self.chatChanged.emit()
         self.say("hushed")
+
+    # Copies outside the library: a folder of Markdown files, and one backup file
+
+    def _copy_soon(self, uid):
+        self._to_copy.add(uid)
+        self.copier.start()
+
+    def _write_copies(self):
+        """Markdown files follow the library. A file written earlier is kept in step even after the folder was switched off."""
+        waiting, self._to_copy = self._to_copy, set()
+        folder = self.setting("copies")
+        for uid in waiting:
+            row = self.lib.get(uid)
+            if not row or row["binned"] or not (folder or row["copy"]) or uid == self.rec_uid:
+                continue
+            rows = self.lib.segments(uid)
+            if not rows and not row["notes"] and not row["jottings"]:
+                continue
+            people = list(dict.fromkeys([*(r["speaker"] for r in rows if r["speaker"]), *self.lib.people(uid)]))
+            try:
+                self.lib.update(uid, copy=keep.write_copy(folder or Path(row["copy"]).parent, row, self._shown(rows), people, self._text))
+            except OSError:
+                return self.say("copies")
+
+    @Slot(QUrl)
+    def copyTo(self, folder):
+        """Keep a Markdown file of every meeting in this folder from now on. An empty address stops it."""
+        path = Path(folder.toLocalFile()) if folder.toLocalFile() else None
+        if path and (path == self.lib.root or self.lib.root in path.parents):
+            return self.say("copies")
+        self.set("copies", str(path) if path else "")
+        if path:
+            self._to_copy |= {m["id"] for m in self.lib.list()}
+            self._write_copies()
+
+    @Slot(QUrl)
+    def backup(self, target):
+        path = Path(target.toLocalFile())
+        path = path if path.suffix.lower() == ".zip" else path.with_name(path.name + ".zip")
+
+        def go(job):
+            try:
+                keep.backup(self.lib.path, path, self._report, job.stop.is_set)
+            except InterruptedError:
+                raise catalog.Cancelled from None
+            self.on_main(lambda: self.say("backup_done"))
+        self._queue("saving", ALL, go)
+
+    @Slot(QUrl)
+    def bringBack(self, source):
+        path = Path(source.toLocalFile())
+
+        def go(job):
+            count = keep.restore(self.lib, path, self._report)
+            self.on_main(lambda: (self.changed.emit(), self.voicesChanged.emit(), self.say("restore_done", count)))
+        self._queue("restoring", ALL, go)
+
+    # Copy to the clipboard, with formatting for Word and mail and plain Markdown for everything else
+
+    def _to_clipboard(self, markdown_, html_):
+        from PySide6.QtCore import QStringListModel
+        # Qt lets go of the clipboard after Python has ended, which crashes on an object made here. So Qt makes it.
+        model = QStringListModel(["-"])
+        data = model.mimeData([model.index(0)])
+        for kind in data.formats():
+            data.removeFormat(kind)
+        data.setText(markdown_)
+        data.setHtml(html_)
+        QGuiApplication.clipboard().setMimeData(data)
+        self.say("copied")
+
+    @Slot(bool)
+    def copyMeeting(self, transcript):
+        """Notes, or the transcript, with the title, day and people on top."""
+        row, rows = self.lib.get(self._uid), self.lib.segments(self._uid)
+        people = ", ".join(dict.fromkeys(r["speaker"] for r in rows if r["speaker"]))
+        about = "  ".join(filter(None, (local_time(row["created"]).strftime("%d/%m/%Y %H:%M"), people)))
+        part = row | {"notes": "" if transcript else row["notes"], "jottings": "" if transcript else row["jottings"]}
+        self._to_clipboard(export.markdown(part, self._shown(rows) if transcript else [], self._text).replace("\n", f"\n\n{about}\n", 1),
+                           export.snippet(part, self._shown(rows) if transcript else [], self._text, about))
+
+    @Slot()
+    def copyLink(self):
+        self.copy(f"hush://meeting/{self._uid}")
 
     @Slot(str)
     def copy(self, text):
@@ -571,7 +816,7 @@ class Backend(QObject):
     @Slot(QUrl)
     def exportTo(self, target):
         path, uid = Path(target.toLocalFile()), self._uid
-        meeting, segments = self.lib.get(uid), self.lib.segments(uid)
+        meeting, segments = self.lib.get(uid), self._shown(self.lib.segments(uid))
         try:
             kind = path.suffix.lower()
             if kind == ".docx":
@@ -606,15 +851,16 @@ class Backend(QObject):
             rows = export.read_subtitles(text) if suffix in (".srt", ".vtt") else parse_transcript(text)
             if not rows:
                 return self.say("empty_transcript")
-            uid = self.lib.new(path.stem, folder=self._folder)
+            uid = self.lib.new(path.stem, folder=self._shelf)
             self.lib.set_segments(uid, rows)
             self.lib.update(uid, duration=rows[-1]["end"] if rows[-1]["start"] else 0)
             self.changed.emit()
             self.open(uid)
+            self._copy_soon(uid)
             if self.setting("auto_notes") and self.notes_model():
                 self.writeNotes(uid)
             return
-        uid = self.lib.new(path.stem, folder=self._folder, state="waiting")
+        uid = self.lib.new(path.stem, folder=self._shelf, state="waiting")
         self.changed.emit()
         self.open(uid)
 
@@ -703,15 +949,20 @@ class Backend(QObject):
 
     def _transcribe(self, job, uid, model="", language=None, people=0):
         self.lib.update(uid, state="transcribing")
+        since = self.lib.get(uid)["since"] if not model and language is None else 0.0
+        before = [r for r in self.lib.segments(uid) if r["start"] < since]
         rows = speech.transcribe_meeting(self.lib.folder(uid), model or self.speech_model(), self.names(), self.setting("language") if language is None else language, self.setting("vocabulary"),
-                                         self.setting("diarize"), people, self.lib.known_voices(), self._report, job.stop.is_set)
+                                         self.setting("diarize"), people, self.lib.known_voices(), self._report, job.stop.is_set, since, before)
         hushed = self.lib.quiet(uid)
         rows = [r for r in rows if not any(q["start"] <= (r["start"] + r["end"]) / 2 < q["end"] for q in hushed)]
-        self.lib.set_segments(uid, rows)
-        self.lib.update(uid, state="ready")
+        self.lib.set_segments(uid, before + rows)
+        self.lib.update(uid, state="ready", since=0, stale=int(bool(before and rows and self.lib.get(uid)["notes"])) or self.lib.get(uid)["stale"])
+        self.on_main(lambda: self._copy_soon(uid))
         if not self.setting("keep_audio") and rows:
             for path in audio.tracks(self.lib.folder(uid)):
                 path.unlink()
+        if not rows and before:          # recorded on, but nobody spoke: what was there stays as it is
+            return
         if not rows:
             raise ValueError("no_speech")
         if self.setting("auto_notes") and self.notes_model():
@@ -740,7 +991,7 @@ class Backend(QObject):
         plain = {pair for key in ("new_meeting",) for pair in TEXT[key]}
         if meeting["title"] in plain and data["title"]:
             self.lib.update(uid, title=data["title"])
-        self.on_main(lambda: self._save_notes(uid, markdown, rewritten=True))
+        self.on_main(lambda: (self._save_notes(uid, markdown, rewritten=True), self.ready.emit(uid, self.titleOf(uid))))
         if self.setting("hook_url") and self.hook_secret:
             try:
                 share.notify(self.setting("hook_url"), self.hook_secret, uid)
@@ -872,10 +1123,20 @@ class Backend(QObject):
             self.say("device_moved" if self.rec.switch(self._chosen) else "device_lost")
         self.devicesChanged.emit()
 
+    @Slot(str)
+    def goOn(self, uid):
+        """The meeting was not over after all: record on at its end."""
+        row = self.lib.get(uid)
+        if row and not row["binned"] and self._idle(uid) and not self.rec:
+            self._start(uid, row["duration"], "")          # the old call is over, so its end must not finish this
+
     @Slot(str, str)
     def record(self, title="", platform=""):
         if self.rec:
             return
+        self._start("", 0.0, platform, title)
+
+    def _start(self, uid, first, platform, title=""):
         try:
             mic, out = self._chosen()
         except Exception:
@@ -883,16 +1144,23 @@ class Backend(QObject):
         if mic is None and out is None:
             return self.say("no_source")
         self.rec_platform = platform or detect.current_call()
-        uid = self.lib.new(title or self._text["new_meeting"], self.rec_platform, "recording", self._folder)
+        again = bool(uid)
+        uid = uid or self.lib.new(title or self._text["new_meeting"], self.rec_platform, "recording", self._shelf)
+        # What was said earlier has its transcript, unless that never worked.
+        since = first if again and self.lib.segments(uid) else 0.0
         model = speech.live_model(self.speech_model()) if self.setting("live") else None
         live = speech.Live(model, lambda kind, row: self.on_main(lambda: self._heard(uid, kind, row)), lambda code: self.on_main(lambda: self.say(code)),
                            self.setting("language"), self.setting("vocabulary")) if model else None
-        recorder = audio.Recorder(self.lib.folder(uid), live.feed if live else None)
+        recorder = audio.Recorder(self.lib.folder(uid), live.feed if live else None, first, lambda: self.on_main(self._woke))
         try:
             recorder.start(mic, out)
         except Exception:
-            self.lib.delete(uid)
+            if not again:
+                self.lib.delete(uid)
             return self.say("device")
+        if again:
+            self.lib.update(uid, state="recording", since=since)
+            (self.lib.folder(uid) / "peaks.json").unlink(missing_ok=True)
         if live:
             live.start()
         self.rec, self.live, self.rec_uid, self.rec_lines, self.call_gone = recorder, live, uid, [], 0.0
@@ -901,6 +1169,15 @@ class Backend(QObject):
         self.recordingChanged.emit()
         self.linesChanged.emit()
         self.changed.emit()
+
+    def _woke(self):
+        """The computer slept in the middle of a recording. Streams do not survive that, so open them again."""
+        if self.rec:
+            self.call_gone = 0.0
+            self.say("woke" if self.rec.switch(self._chosen) else "device_lost")
+
+    def _stay_awake(self):
+        system.stay_awake(bool(self.rec or self.job))
 
     def _heard(self, uid, kind, row):
         if uid != self.rec_uid or not self.rec:
@@ -945,7 +1222,7 @@ class Backend(QObject):
             live.finish(drop=True)
         with self.lib.lock, self.lib.db:
             self.lib.db.executemany("INSERT INTO quiet VALUES (?,?,?)", [(uid, a, b) for a, b in rec.quiet])
-        self.lib.set_segments(uid, [{k: r[k] for k in ("start", "end", "speaker", "text")} for r in lines])
+        self.lib.set_segments(uid, (self.lib.segments(uid) if rec.first else []) + [{k: r[k] for k in ("start", "end", "speaker", "text")} for r in lines])
         ready = process and bool(self.speech_model())
         self.lib.update(uid, duration=length, state="waiting" if self.speech_model() else "ready")
         self._set_prompt({})
@@ -1226,6 +1503,10 @@ class Backend(QObject):
     def _daily(self):
         """Look for a new version once a day, if the user wants that. The ledger shows it."""
         self._drop_old_audio()
+        before = (datetime.now(timezone.utc) - timedelta(days=BIN_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+        for row in self.lib.list(binned=True):
+            if row["binned"] < before:
+                self.erase(row["id"])
         if self.setting("updates") and time.time() - float(self.store.value("update_checked", 0) or 0) > 86400:
             self.checkUpdate(True)
 
@@ -1300,6 +1581,31 @@ class Backend(QObject):
     def showLicences(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(paths.assets("licences.txt") if paths.assets("licences.txt").exists() else paths.assets("..", "LICENSE"))))
 
+    # Shortcuts from any app ------------------------------------------------------------------------
+
+    def _listen_shortcuts(self):
+        for key in self.shortcuts:
+            key.stop()
+            key.join(2)
+        self.shortcuts = []
+        if not self.setting("shortcuts") or not dictate.supported() or not self.resident:
+            return
+
+        def quietly(action):
+            return lambda: self.on_main(lambda: self.rec and action())
+        for choice, action in ((dictate.RECORD, lambda: self.on_main(lambda: self.finish(True) if self.rec else self.record("", ""))),
+                               (dictate.OFF_RECORD, quietly(self.toggleOffRecord)), (dictate.HUSH_BACK, quietly(self.hushBack))):
+            key = dictate.Hotkey(action, (choice,))
+            key.start()
+            self.shortcuts.append(key)
+
+    @Property("QVariantList", notify=settingsChanged)
+    def shortcutList(self):
+        for key in self.shortcuts:
+            key.ready.wait(1)
+        rows = zip(("record", "off_record", "hush_30"), (dictate.RECORD, dictate.OFF_RECORD, dictate.HUSH_BACK), self.shortcuts or [None] * 3)
+        return [{"text": self._text[name], "keys": choice[0], "taken": bool(key and not key.ok)} for name, choice, key in rows]
+
     # Dictation -----------------------------------------------------------------------------------
 
     def _listen_hotkey(self, on):
@@ -1336,8 +1642,10 @@ class Backend(QObject):
                 code = ""
                 try:
                     samples = np.concatenate(blocks).astype(np.float32).reshape(-1) / 32768 if blocks else np.zeros(0, np.float32)
-                    rows, _ = speech.transcribe(samples, speech.live_model(self.speech_model()), self.setting("language"), self.setting("vocabulary"))
+                    rows, heard = speech.transcribe(samples, speech.live_model(self.speech_model()), self.setting("language"), self.setting("vocabulary"))
                     text = " ".join(r["text"] for r in rows)
+                    if self.setting("fluent") and heard in ("id", "en"):
+                        text = fluent(text)
                     if text:
                         dictate.type_text(text + " ")
                 except Exception as exc:
@@ -1373,6 +1681,12 @@ class Backend(QObject):
         self.jobs.put(None)
         self.unpair()
         self._listen_hotkey(False)
+        for key in self.shortcuts:
+            key.stop()
+        if self._to_copy:
+            self._write_copies()
+        if self.resident:
+            system.stay_awake(False)
         self.engine.stop()
         self.worker.join(4)
         self.lib.close()

@@ -10,6 +10,7 @@ pactl set-default-sink room
 pactl set-default-source desk
 python scripts/check_linux.py
 sudo apt-get install -y ./dist/Hush-linux-amd64.deb
+grep -q "x-scheme-handler/hush" /usr/share/applications/hush.desktop && echo "ok   links open Hush"
 test -x /usr/bin/hush && test -f /usr/share/applications/hush.desktop
 Xvfb :7 -screen 0 1280x800x24 & screen=$!
 export DISPLAY=:7 LIBGL_ALWAYS_SOFTWARE=1

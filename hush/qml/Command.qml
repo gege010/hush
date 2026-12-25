@@ -6,6 +6,7 @@ T.Popup {
     id: bar
     property var actions: []            // [{name, icon, run, keys}]
     signal asked(string question)
+    signal inside(string words)          // the words are in the transcript, not in the title
     property var rows: []
     property var seen: null             // where the pointer was: it counts only once it moves
     function aim(i, p) { const moved = seen && Math.abs(p.x - seen.x) + Math.abs(p.y - seen.y) > 0.5; seen = p; if (moved) list.currentIndex = i }
@@ -14,7 +15,7 @@ T.Popup {
         const q = field.text.trim().toLowerCase(), out = []
         const words = q.split(/\s+/)
         const hits = actions.filter(a => !q || words.every(w => a.name.toLowerCase().indexOf(w) >= 0)).map(a => Object.assign({ group: hush.t.actions_group }, a))
-        const found = hush.lookup(field.text).map(m => ({ name: m.title, icon: "", print: m.id, note: m.day, group: hush.t.meetings_group, run: () => hush.open(m.id) }))
+        const found = hush.lookup(field.text).map(m => ({ name: m.title, icon: "", print: m.id, note: m.day, group: hush.t.meetings_group, run: () => { hush.open(m.id); if (q && m.inside) bar.inside(field.text.trim()) } }))
         if (q) { out.push(...found, ...hits, { name: hush.t.ask_this.replace("{0}", field.text.trim()), icon: "ask", group: hush.t.ask, run: () => bar.asked(field.text.trim()) }) }
         else out.push(...found.slice(0, 4), ...hits.slice(0, 7))
         rows = out

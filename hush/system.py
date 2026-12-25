@@ -1,6 +1,7 @@
 """What makes Hush a resident of the computer: starting with Windows, updating itself, one running copy, a log."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -98,6 +99,59 @@ def autostart(on=None):
             return Path(sys.executable).name.lower() in winreg.QueryValueEx(key, "Hush")[0].lower()
         except FileNotFoundError:
             return False
+
+
+# While work is under way --------------------------------------------------------------
+
+_awake = None
+
+
+def stay_awake(on):
+    """Keep the computer from falling asleep by itself. The screen may still turn off. Call from the main thread."""
+    global _awake
+    if on == bool(_awake):
+        return
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x1 if on else 0))
+        _awake = on
+    elif on:
+        command = ["caffeinate", "-i", "-w", str(os.getpid())] if sys.platform == "darwin" else ["systemd-inhibit", "--what=idle", "--who=Hush", "--why=Recording", "sleep", "infinity"]
+        try:
+            _awake = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:          # no systemd: nothing to ask
+            _awake = None
+    else:
+        _awake.terminate()
+        _awake.wait(3)
+        _awake = None
+
+
+def can_hide():
+    return sys.platform == "win32" and sys.getwindowsversion().build >= 19041
+
+
+def hide_from_screens(windows, on):
+    """Leave Hush out of screen shares, recordings and screenshots, while the user still sees it."""
+    if not can_hide():
+        return
+    import ctypes
+    from ctypes import wintypes
+    for window in windows:
+        ctypes.windll.user32.SetWindowDisplayAffinity(wintypes.HWND(int(window.winId())), 0x11 if on else 0)
+
+
+# Links -----------------------------------------------------------------------------------
+
+def can_link():
+    """hush:// links work when an installer registered them."""
+    return bool(getattr(sys, "frozen", False)) and sys.platform != "darwin"
+
+
+def linked(address):
+    """The meeting a hush://meeting/<id> link points at, or ''. A link can only open something, never start it."""
+    found = re.fullmatch(r"hush://meeting/([\w-]{1,64})/?", address.strip())
+    return found[1] if found else ""
 
 
 # Updates --------------------------------------------------------------------------

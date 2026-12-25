@@ -32,12 +32,12 @@ Window {
     property var trail: []
     property var undone: []          // pages left with back, nearest last
     property var here: ({ page: "home", folder: "", uid: "" })
-    readonly property var behind: { hush.meetings; hush.recording; return trail.filter(there) }
-    readonly property var ahead: { hush.meetings; hush.recording; return undone.filter(there) }
+    readonly property var behind: { hush.changes; hush.recording; return trail.filter(there) }
+    readonly property var ahead: { hush.changes; hush.recording; return undone.filter(there) }
     readonly property string behindName: nameOf(behind[behind.length - 1])
     readonly property string aheadName: nameOf(ahead[ahead.length - 1])
     function there(p) { return p.page !== "setup" && (p.page !== "record" || hush.recording.on) && (!p.uid || hush.exists(p.uid)) }
-    function nameOf(p) { return !p ? "" : p.page === "home" ? hush.t.home : p.page === "tasks" ? hush.t.tasks : p.page === "ask" ? hush.t.ask_all : p.page === "settings" ? hush.t.settings : p.page === "record" ? hush.t.recording : p.page === "meetings" ? p.folder || hush.t.all_meetings : hush.titleOf(p.uid) }
+    function nameOf(p) { return !p ? "" : p.page === "home" ? hush.t.home : p.page === "tasks" ? hush.t.tasks : p.page === "ask" ? hush.t.ask_all : p.page === "settings" ? hush.t.settings : p.page === "record" ? hush.t.recording : p.page === "meetings" ? (p.folder === "::bin" ? hush.t.bin : p.folder || hush.t.all_meetings) : hush.titleOf(p.uid) }
     function note() {
         const now = { page: page, folder: page === "meetings" || page === "ask" ? folder : "", uid: page === "meeting" ? hush.meeting.id || "" : "" }
         if (now.page === here.page && now.folder === here.folder && now.uid === here.uid) return
@@ -100,13 +100,15 @@ Window {
         function onOpened(uid) { win.page = "meeting"; hush.setScope("") }
         function onShown() { win.forward() }
         function onToast(message) { toast.show(message) }
+        function onBinnedOne(uid) { toast.show(hush.t.binned, hush.t.undo, () => hush.restore(uid)) }
+        function onReady(uid, title) { if (!win.active && tray.visible) { tray.about = uid; tray.showMessage(hush.t.notes_ready, title) } }
         function onRecordingChanged() { if (hush.recording.on && !win.wasRecording) win.page = "record"; win.wasRecording = hush.recording.on; if (!hush.recording.on && win.page === "record") win.page = "home" }
         function onModelsChanged() { if (win.page === "setup" && hush.setup.ready && !hush.setup.busy) win.go("home") }
     }
     Shortcut { sequence: "Ctrl+K"; onActivated: command.opened ? command.close() : command.open() }
     Shortcut { sequence: "Ctrl+R"; onActivated: hush.recording.on ? win.go("record") : hush.record("", "") }
     Shortcut { sequence: "Ctrl+N"; onActivated: hush.blank() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: { win.go("meetings"); meetings.focusSearch() } }
+    Shortcut { sequence: "Ctrl+F"; onActivated: { if (win.page === "meeting" && hush.segments.length) return meetingView.find(); win.go("meetings"); meetings.focusSearch() } }
     Shortcut { sequence: "Ctrl+O"; onActivated: picker.open() }
     Shortcut { sequence: "Ctrl+B"; onActivated: hush.set("slim", !win.slim) }
     Shortcut { sequence: win.mac ? "Ctrl+[" : "Alt+Left"; onActivated: win.back() }
@@ -191,12 +193,13 @@ Window {
         Column {
             x: 10; y: 10; width: parent.width - 20; spacing: 2
             NavRow { group: side; slim: win.slim; text: hush.t.home; icon_: "home"; on: win.page === "home"; onClicked: win.go("home") }
-            NavRow { group: side; slim: win.slim; text: hush.t.all_meetings; icon_: "list"; on: win.page === "meetings" && !win.folder || win.page === "meeting" && hush.folders.indexOf(hush.meeting.folder) < 0; onClicked: win.go("meetings") }
-            NavRow { group: side; slim: win.slim; text: hush.t.tasks; icon_: "tasks"; on: win.page === "tasks"; count: hush.tasks.filter(t => !t.done).length; onClicked: win.go("tasks") }
+            NavRow { group: side; slim: win.slim; text: hush.t.all_meetings; icon_: "list"; on: win.page === "meetings" && !win.folder || win.page === "meeting" && !hush.meeting.binned && hush.folders.indexOf(hush.meeting.folder) < 0; onClicked: win.go("meetings") }
+            NavRow { group: side; slim: win.slim; text: hush.t.tasks; icon_: "tasks"; on: win.page === "tasks"; count: hush.openTasks; onClicked: win.go("tasks") }
             NavRow { group: side; slim: win.slim; text: hush.t.ask_all; icon_: "ask"; on: win.page === "ask"; onClicked: win.go("ask") }
             Label { visible: hush.folders.length > 0 && !win.slim; text: hush.t.folders; color: Theme.soft; font.pixelSize: Theme.px(13); x: 11; topPadding: 20; bottomPadding: 6 }
             Item { visible: hush.folders.length > 0 && win.slim; width: 1; height: 16 }
             Repeater { model: hush.folders; NavRow { group: side; slim: win.slim; text: modelData; icon_: "folder"; on: win.page === "meetings" && win.folder === modelData || win.page === "meeting" && hush.meeting.folder === modelData; onClicked: win.go("meetings", modelData) } }
+            NavRow { visible: hush.binned > 0 || win.folder === "::bin"; group: side; slim: win.slim; text: hush.t.bin; icon_: "trash"; on: win.page === "meetings" && win.folder === "::bin" || win.page === "meeting" && !!hush.meeting.binned; onClicked: win.go("meetings", "::bin") }
         }
         Column {
             x: 10; width: parent.width - 20; anchors.bottom: parent.bottom; anchors.bottomMargin: 12; spacing: 6
@@ -259,7 +262,7 @@ Window {
                 }
                 Chat { id: ask; anchors { top: parent.top; bottom: parent.bottom; left: parent.left; topMargin: 84; bottomMargin: 8 } width: Math.min(parent.width, 840); side: 48; hint: hush.t.ask_all_hint; emptyText: hush.t.ask_all_empty }
             }
-            MeetingView { anchors.fill: parent; visible: win.page === "meeting"; onVisibleChanged: if (!visible) pause(); onGone: if (win.page === "meeting") win.go("meetings") }
+            MeetingView { id: meetingView; anchors.fill: parent; visible: win.page === "meeting"; onVisibleChanged: if (!visible) pause(); onGone: if (win.page === "meeting") win.go("meetings") }
             RecordView { id: recordView; anchors.fill: parent; visible: win.page === "record" }
             // Built when first opened, so Hush starts faster.
             Loader { id: settings_; anchors.fill: parent; visible: win.page === "settings"; property bool seen: false; onVisibleChanged: if (visible) { asynchronous = false; seen = true } active: seen; asynchronous: true; sourceComponent: SettingsView {} }
@@ -275,6 +278,7 @@ Window {
     Command {
         id: command
         onAsked: q => { win.go("ask"); hush.ask(q) }
+        onInside: words => meetingView.find(words)
         actions: [
             hush.recording.on ? { name: hush.t.back_to_recording, icon: "mic", keys: "Ctrl R", run: () => win.go("record") } : { name: hush.t.record, icon: "mic", keys: "Ctrl R", run: () => hush.record("", "") },
             { name: hush.t.blank, icon: "plus", keys: "Ctrl N", run: () => hush.blank() },
@@ -290,11 +294,13 @@ Window {
     }
     Rectangle {
         id: toast
-        function show(m) { words.text = m; opacity = 1; fade.restart() }
+        property var act: null
+        function show(m, label, run) { words.text = m; act = run || null; offer.text = label || ""; opacity = 1; fade.interval = run ? 8000 : 4200; fade.restart() }
         anchors { horizontalCenter: stage.horizontalCenter; bottom: stage.bottom; bottomMargin: 24 }
-        width: Math.min(560, words.implicitWidth + 40); height: words.implicitHeight + 24; radius: 14; color: Theme.ink; opacity: 0; visible: opacity > 0
+        width: words.width + 40 + (act ? offer.width + 6 : 0); height: words.implicitHeight + 24; radius: 14; color: Theme.ink; opacity: 0; visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: Theme.still ? 0 : 160 } }
-        Label { id: words; anchors.centerIn: parent; width: Math.min(520, implicitWidth); wrapMode: Text.Wrap; color: Theme.paper; Accessible.role: Accessible.AlertMessage; Accessible.name: text }
+        Label { id: words; x: 20; anchors.verticalCenter: parent.verticalCenter; width: Math.min(520, implicitWidth); wrapMode: Text.Wrap; color: Theme.paper; Accessible.role: Accessible.AlertMessage; Accessible.name: text }
+        Btn { id: offer; visible: !!toast.act; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } implicitHeight: 30; tone: Theme.dark ? Theme.lampInk : Theme.glow; onClicked: { const run = toast.act; toast.opacity = 0; toast.act = null; run() } }
         Timer { id: fade; interval: 4200; onTriggered: toast.opacity = 0 }
     }
     FileDialog { id: picker; nameFilters: ["Audio, video, text (*.wav *.mp3 *.m4a *.mp4 *.mov *.mkv *.ogg *.opus *.flac *.webm *.aac *.wma *.txt *.md *.srt *.vtt)"]; onAccepted: hush.importFile(selectedFile) }
@@ -305,7 +311,8 @@ Window {
         icon.source: trayIcon
         tooltip: hush.recording.on ? "Hush  " + hush.t.s_recording : "Hush"
         onActivated: reason => { if (reason !== Native.SystemTrayIcon.Context) win.forward() }
-        onMessageClicked: win.forward()
+        property string about
+        onMessageClicked: { win.forward(); if (about) hush.follow(about); about = "" }
         menu: Native.Menu {
             Native.MenuItem { text: hush.t.open_hush; onTriggered: win.forward() }
             Native.MenuItem { text: hush.recording.on ? hush.t.finish : hush.t.record; onTriggered: { if (hush.recording.on) hush.finish(true); else hush.record("", "") } }

@@ -116,7 +116,7 @@ class AppTests(unittest.TestCase):
         with wave.open(str(self.hush.lib.folder(uid) / "mic.wav")) as saved:
             data = np.frombuffer(saved.readframes(saved.getnframes()), "<i2")
         self.assertEqual((int(data[16000 * 3]), int(data[16000 * 5])), (0, 4000))
-        self.assertEqual([s["text"] for s in self.hush.meeting["segments"]], ["aman"])
+        self.assertEqual([s["text"] for s in self.hush.segments], ["aman"])
         self.assertTrue(self.hush.meeting["stale"])
 
     def test_own_styles_reach_the_model_and_can_be_removed(self):
@@ -189,10 +189,10 @@ class AppTests(unittest.TestCase):
         self.hush.undoNotes(uid)
         self.assertNotIn("Baru", self.hush.meeting["notes"])
         self.hush.replaceWord("husy", "Hush", True)
-        self.assertEqual((self.hush.meeting["raw_title"], self.hush.meeting["segments"][0]["text"], self.hush.setting("vocabulary")), ("Tinjauan Hush", "Kita pakai Hush", "Hush"))
+        self.assertEqual((self.hush.meeting["raw_title"], self.hush.segments[0]["text"], self.hush.setting("vocabulary")), ("Tinjauan Hush", "Kita pakai Hush", "Hush"))
         self.assertEqual([t["text"] for t in self.hush.lib.tasks(uid)], ["Pasang Hush"])
         self.hush.set("vocabulary", "")
-        self.hush.editSegment(self.hush.meeting["segments"][0]["id"], "Kita memakai Hush")
+        self.hush.editSegment(self.hush.segments[0]["id"], "Kita memakai Hush")
         self.assertTrue(self.hush.meeting["stale"])
 
     def test_old_recordings_go_but_words_stay(self):

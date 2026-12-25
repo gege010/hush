@@ -60,6 +60,10 @@ Name: "{autodesktop}\Hush"; Filename: "{app}\Hush.exe"; AppUserModelID: "Hush.Hu
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Hush"; ValueData: """{app}\Hush.exe"" --quiet"; Tasks: startup
+; hush://meeting/... opens a meeting. A link can only open something, never start it.
+Root: HKCU; Subkey: "Software\Classes\hush"; ValueType: string; ValueData: "URL:Hush"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\hush"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\hush\shell\open\command"; ValueType: string; ValueData: """{app}\Hush.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\Hush.exe"; Description: "Open Hush"; Flags: nowait postinstall skipifsilent

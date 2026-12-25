@@ -39,6 +39,24 @@ class WavFile:
         self.lock = threading.Lock()
         self._header()
 
+    @classmethod
+    def again(cls, path):
+        """Go on at the end of a file that Hush recorded earlier."""
+        wav = cls.__new__(cls)
+        wav.path, wav.lock = Path(path), threading.Lock()
+        wav.handle = wav.path.open("rb+")
+        try:
+            wav.rate, channels, width, origin, wav.frames = _layout(wav.handle)
+        except ValueError:
+            wav.handle.close()
+            raise
+        if (wav.rate, channels, width, origin) != (RATE, 1, 2, 44):
+            wav.handle.close()
+            raise ValueError("not_wav")
+        wav.handle.truncate(44 + wav.frames * 2)
+        wav._header()
+        return wav
+
     def _header(self):
         size = self.frames * 2
         self.handle.seek(0)
@@ -357,7 +375,8 @@ class Track:
 
     def __init__(self, recorder, label, rate, channels):
         self.recorder, self.label = recorder, label
-        self.wav = WavFile(recorder.folder / f"{label}.wav")
+        path = recorder.folder / f"{label}.wav"
+        self.wav = WavFile.again(path) if recorder.first and path.exists() else WavFile(path)
         self.level = 0.0
         self.plug(rate, channels)
 
@@ -402,8 +421,11 @@ class Track:
 class Recorder:
     """listener(label, start_seconds, int16_samples) receives everything that is written."""
 
-    def __init__(self, folder, listener=None):
-        self.folder, self.listener = Path(folder), listener
+    ASLEEP = 20          # seconds without a turn of the writer: the computer slept
+
+    def __init__(self, folder, listener=None, first=0.0, on_wake=None):
+        """first: seconds already recorded, when a finished meeting goes on."""
+        self.folder, self.listener, self.first, self.on_wake = Path(folder), listener, first, on_wake
         self.inbox, self.tracks, self.streams = queue.Queue(), {}, {}
         self.api = None
         self.paused = self.off_record = False
@@ -427,7 +449,7 @@ class Recorder:
     def start(self, mic=None, speaker=None):
         if mic is None and speaker is None:
             raise ValueError("no_source")
-        self.began = time.monotonic()
+        self.began = time.monotonic() - self.first
         self.writer = threading.Thread(target=self._drain, daemon=True)
         self.writer.start()
         try:
@@ -506,12 +528,27 @@ class Recorder:
                                            input_device_index=index, frames_per_buffer=rate // 20, stream_callback=callback)
 
     def _drain(self):
-        while (item := self.inbox.get()) is not None:
+        turn = time.monotonic()
+        while True:
+            try:
+                item = self.inbox.get(timeout=1)
+            except queue.Empty:
+                item = ()
+            last, turn = turn, time.monotonic()
+            if turn - last > self.ASLEEP and not self.paused:
+                self.held += turn - last          # hours of sleep are not hours of meeting
+                if self.on_wake:
+                    self.on_wake()
+            if item is None:
+                return
+            if not item:
+                continue
             track, source, data, arrived = item
             try:
                 track.process(source, data, arrived)
             except Exception:
                 self.overflows += 1
+            turn = time.monotonic()
 
     def level(self):
         return max((t.level for t in self.tracks.values()), default=0.0)
@@ -536,7 +573,7 @@ class Recorder:
     def hush_back(self, length=30):
         """Erase the last seconds that were already written."""
         end = self.clock()
-        start = max(0.0, end - length)
+        start = max(0.0, self.first, end - length)
         self.mute_until = end
         for track in self.tracks.values():
             track.wav.silence(start, end)

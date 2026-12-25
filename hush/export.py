@@ -117,6 +117,12 @@ def sheet(meeting, segments, words):
             "h2{font-size:12.5pt;margin-top:16px}p{margin:4px 0;line-height:135%}</style>" + "".join(body))
 
 
+def snippet(meeting, segments, words, about):
+    """For the clipboard: the target keeps its own typeface."""
+    body = sheet(meeting, segments, words).split("</style>", 1)[1]
+    return body.replace("</h1>", f"</h1><p><span style='color:#777'>{html.escape(about)}</span></p>", 1)
+
+
 def pdf(path, meeting, segments, words):
     from PySide6.QtCore import QMarginsF
     from PySide6.QtGui import QPageLayout, QPageSize, QPdfWriter, QTextDocument

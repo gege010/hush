@@ -21,12 +21,17 @@ Hush records your meetings, writes the transcript, tells speakers apart, and tur
 - **Your own note styles,** next to the built-in ones.
 - **Action items** from all meetings in one list.
 - **It learns.** Name a speaker and, with their permission, Hush recognises that voice in later meetings. Correct a misheard word once and it changes in the title, transcript and notes, and is added to your vocabulary.
-- **Erased means erased.** What you hush or delete also leaves the notes, answers, search index and safety copies.
+- **Erased means erased.** What you hush or delete for good also leaves the notes, answers, search index and Hush's own safety copies. Only backup files you made yourself keep what they had.
+- **Nothing lost by accident.** A deleted meeting waits 30 days in the bin. One file backs up everything and brings it back on another computer.
+- **The meeting was not over?** Record on in the same meeting. Voices keep their names and your corrections stay. If the computer sleeps, the recording picks up when it wakes.
+- **A transcript that reads well.** "Um" and words said twice are hidden, never lost. Find any word with `Ctrl+F`, and give a single line to the right person.
+- **Your notes, your folder.** Hush can keep a Markdown file of every meeting in a folder you choose, such as an Obsidian vault.
+- **Shortcuts from any app** (Windows): start or finish with `Ctrl+Alt+Shift+R`, go off the record with `O`, hush the last 30 seconds with `H`. Hush can also hide itself while you share your screen.
 - **Keeps up with you.** Change headsets in the middle of a call and the recording goes on. Recordings can be deleted by themselves after 7, 30 or 90 days, while the words stay.
 - **Live captions, calendar, call detection and dictation** into any app with Ctrl+Alt+Space, or the next free shortcut (Windows).
 - **Stays out of the way.** Close the window and Hush waits near the clock, ready to offer a recording when a call starts. You can switch that off.
 - **Import** audio, video, subtitles and text. **Export** to Word, PDF, Markdown, SRT and a web page that opens anywhere.
-- **Works with your tools** through a local MCP server (read only unless you allow changes), a command line and a signed webhook that carries only a meeting id.
+- **Works with your tools** through a local MCP server (read only unless you allow changes), a command line, links that open a meeting, and a signed webhook that carries only a meeting id.
 
 ## Make it yours
 
@@ -92,7 +97,7 @@ Add Hush to any MCP client:
 {"mcpServers": {"hush": {"command": "C:\\path\\to\\Hush.exe", "args": ["--share", "mcp"]}}}
 ```
 
-From source, use `python -m hush.share mcp`, or `python -m hush.share search "launch date"`.
+From source, use `python -m hush.share mcp`, `python -m hush.share search "launch date"`, or `python -m hush.share backup Hush.zip` for a backup on a schedule of your own.
 
 ## Good to know
 

@@ -3,6 +3,7 @@ from difflib import SequenceMatcher
 import gc
 import os
 import queue
+import re
 import sys
 import threading
 import types
@@ -173,31 +174,48 @@ def transcribe_long(samples, model_id, language, vocabulary, report, cancelled):
 
 
 def transcribe_meeting(folder, model_id, names, language="", vocabulary="", diarize=True, people=0, known=None,
-                       report=lambda fraction: None, cancelled=lambda: False):
+                       report=lambda fraction: None, cancelled=lambda: False, since=0.0, before=()):
     """Final transcript from every track. names maps 'me', 'them' and 'speaker' to display labels.
-    known holds the voices the user chose to remember."""
+    known holds the voices the user chose to remember. When a finished meeting went on, only the sound after since is
+    transcribed, and before holds the lines that are there already, so the same people keep their names."""
     from . import voices
     files = tracks(folder)
     if not files:
         raise ValueError("no_audio")
+    if since:
+        files = [p for p in files if track_kind(p) in (MIC, CALL)]
     kinds = {track_kind(p) for p in files}
     results = {}
     for index, path in enumerate(files):
         kind = track_kind(path)
-        samples = sound(path)
+        whole = sound(path)
+        samples = whole[int(since * RATE):]
+        if len(samples) < RATE // 2:
+            continue
         # On a call the microphone is one person. Alone, it may be a whole room.
         split = diarize and voices.available() and not (kind == MIC and CALL in kinds)
         rows = transcribe_long(samples, model_id, language, vocabulary, lambda f, i=index: report((i + f * 0.9) / len(files)), cancelled)
         if split and rows:
             turns = voices.turns(samples, people)
             rows = voices.label(rows, turns, names["speaker"])
-            if known:
+            earlier = {}
+            for name in {r["speaker"] for r in before} - {"", names["me"], names["them"]}:
+                spans = [(r["start"], r["end"]) for r in before if r["speaker"] == name]
+                if print_ := voices.voice_print(whole, spans):
+                    earlier[name] = print_
+            heard = {}
+            if known or earlier:
                 prints = {f"{names['speaker']} {who}": voices.voice_print(samples, [t[:2] for t in turns if t[2] == who]) for who in {t[2] for t in turns}}
-                heard = voices.recognise(prints, known)
-                rows = [r | {"speaker": heard.get(r["speaker"], r["speaker"])} for r in rows]
+                heard = voices.recognise(prints, (known or {}) | earlier)
+            if before:          # a new voice must not take the number of somebody who spoke earlier
+                taken = [int(r["speaker"].rsplit(" ", 1)[-1]) for r in before if re.fullmatch(re.escape(names["speaker"]) + r" \d+", r["speaker"])]
+                fresh = [w for w in sorted({t[2] for t in turns}) if f"{names['speaker']} {w}" not in heard]
+                heard |= {f"{names['speaker']} {w}": f"{names['speaker']} {max(taken, default=0) + i}" for i, w in enumerate(fresh, 1)}
+            rows = [r | {"speaker": heard.get(r["speaker"], r["speaker"])} for r in rows]
         for row in rows:
             row.setdefault("speaker", names["me"] if kind == MIC else names["them"] if kind == CALL else "")
             row.pop("words", None)
+            row["start"], row["end"] = row["start"] + since, row["end"] + since
         results.setdefault(kind, []).extend(rows)
         report((index + 1) / len(files))
     if MIC in results and CALL in results:

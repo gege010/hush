@@ -28,7 +28,6 @@ for title, place, talk in (("Riset pengguna kota" if language == "id" else "City
     part = [r | {"speaker": "ABCDE"[i % talk]} for i, r in enumerate(library.parse_transcript(TALK))][talk:]
     lib.set_segments(other, part)
     lib.update(other, duration=158)
-0 and lib.new("Riset pengguna kota" if language == "id" else "City user research", "Zoom")
 uid = lib.new("Peluncuran aplikasi Kebun", "Google Meet", folder="Kebun")
 rows = library.parse_transcript(TALK)
 rows[-1]["end"] = 158
@@ -66,8 +65,16 @@ for page in pages:
             hush.open(uid)
             from PySide6.QtQuick import QQuickItem
             view = next(i for i in window.findChildren(QQuickItem) if i.metaObject().className().startswith("MeetingView"))
-            view.setProperty("panel", int(extra or 0))
+            view.setProperty("panel", int(extra) if extra.isdigit() else 0)
+            if extra == "find":
+                QMetaObject.invokeMethod(view, "find", Q_ARG("QVariant", "harga"))
             view.setProperty("position", 60.0)
+        elif name == "bin":          # bin is the list, bin:open one meeting in it
+            for row in hush.lib.list()[1:3]:
+                hush.remove(row["id"])
+            QMetaObject.invokeMethod(window, "go", Q_ARG("QVariant", "meetings"), Q_ARG("QVariant", "::bin"))
+            if extra:
+                hush.open(hush.meetings[0]["id"])
         elif name == "dialog":          # dialog:fix_word opens the dialog with that title over the last page
             from PySide6.QtCore import QObject
             QMetaObject.invokeMethod(next(o for o in window.findChildren(QObject) if o.property("title") == hush.t[extra] and o.property("confirm")), "open")
@@ -100,6 +107,8 @@ for page in pages:
             if name == "settings":
                 from PySide6.QtQuick import QQuickItem
                 next(i for i in window.findChildren(QQuickItem) if i.metaObject().className().startswith("SettingsView")).setProperty("tab", int(extra or 0))
+                if os.environ.get("DOWN"):          # DOWN=1 shows the end of a long page
+                    [f.setProperty("contentY", max(0, f.property("contentHeight") - f.height())) for f in window.findChildren(QQuickItem) if f.isVisible() and f.metaObject().className() == "QQuickFlickable" and f.width() > 600]
 
     def shoot(page=page):
         window.grabWindow().save(str(out / f"{page.replace(':', '-')}-{look}-{language}.png"))
