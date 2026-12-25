@@ -52,11 +52,16 @@ def change(db, uid, **fields):
     library = Library(Path(db).parent)
     try:
         row = library.get(uid)
-        if not row:
+        if not row or row["binned"]:
             raise ValueError("no such meeting")
         if "note" in fields:
             fields = {"jottings": "\n".join(filter(None, (row["jottings"].rstrip(), str(fields["note"]).strip()[:4000])))}
-        library.update(uid, **{key: str(value).strip()[:4000] for key, value in fields.items()})
+        fields = {key: str(value).strip()[:4000] for key, value in fields.items()}
+        if fields.get("title") == "" or fields.get("folder", "").startswith("::"):
+            raise ValueError("not allowed")
+        library.update(uid, **fields, **({"auto_title": 0} if "title" in fields else {}))
+        with open(library.root / "copies.due", "a", encoding="utf-8") as due:          # Hush brings the Markdown copy up to date
+            due.write(uid + "\n")
         return {"ok": True}
     finally:
         library.close()

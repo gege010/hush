@@ -29,9 +29,11 @@ Hush merekam rapat, menulis transkrip, membedakan pembicara, lalu menyusun catat
 - **Pintasan dari aplikasi mana pun** (Windows): mulai atau selesai dengan `Ctrl+Alt+Shift+R`, off the record dengan `O`, hapus 30 detik terakhir dengan `H`. Hush juga bisa bersembunyi saat Anda berbagi layar.
 - **Mengikuti Anda.** Ganti headset di tengah rapat dan rekaman tetap berjalan. Rekaman suara bisa terhapus sendiri setelah 7, 30, atau 90 hari, sedangkan teksnya tetap ada.
 - **Transkrip langsung, kalender, deteksi panggilan, dan dikte** ke aplikasi apa pun dengan Ctrl+Alt+Spasi atau pintasan cadangannya (Windows).
+- **Memberi tahu sebelum terlambat.** Saat merekam, Hush memperingatkan kalau tidak ada suara yang masuk, penyimpanan penuh, atau mikrofon terlepas, juga ketika jendela lain sedang di depan.
+- **Kalender yang mengisi.** Rekaman memakai judul dan nama undangan dari rapat yang dijadwalkan saat itu, dan Hush mengingatkan ketika rapatnya mulai.
 - **Tidak mengganggu.** Tutup jendelanya dan Hush menunggu di dekat jam, siap menawarkan rekaman saat panggilan dimulai. Ini bisa dimatikan.
 - **Impor** audio, video, subtitle, dan teks. **Ekspor** ke Word, PDF, Markdown, SRT, dan halaman web.
-- **Terhubung ke alat lain** lewat server MCP lokal, baris perintah, tautan ke rapat, dan webhook bertanda tangan.
+- **Terhubung ke alat lain** lewat server MCP lokal, baris perintah (`Hush.exe --record` dan `--finish` juga bisa), tautan ke rapat, dan webhook bertanda tangan.
 
 ## Atur sesuai selera
 

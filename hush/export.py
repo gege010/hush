@@ -143,6 +143,17 @@ def srt(segments):
                      for i, s in enumerate(segments, 1))
 
 
+def read_text(path):
+    """Text from any program: UTF-8, what Notepad calls Unicode, or the old Windows encoding."""
+    raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
 def read_subtitles(text):
     """SRT or VTT to segments."""
     rows = []

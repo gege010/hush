@@ -8,6 +8,7 @@ import threading
 from uuid import uuid4
 
 SCHEMA = 4
+GONE = ".erased"          # a meeting folder that is deleted as soon as nothing holds its files any more
 ERASES = sqlite3.sqlite_version_info >= (3, 42)          # the search index can overwrite deleted words by itself
 STAMP = re.compile(r"^\[(?:(\d+):)?(\d+):(\d\d)\]\s*(?:([^·\n]{1,60}?) · )?(.*)$")
 WORD = re.compile(r"\w+", re.UNICODE)
@@ -81,11 +82,16 @@ def without(markdown, start, end, lost):
     out = []
     for line in markdown.splitlines():
         stamps = [seconds(s) for s in CITED.findall(line)]
-        if any(int(start) <= s < end for s in stamps):
+        told = lost & set(WORD.findall(line.lower()))
+        # The model may point at a line close by, so words that were said only there count too.
+        if any(int(start) <= s < end for s in stamps) or stamps and told:
             continue
-        if not stamps and not line.startswith("#"):
+        if told and line.startswith("#"):
+            line = " ".join(w for w in line.split() if not lost & set(WORD.findall(w.lower())))
+        elif told:
             line = " ".join(s for s in re.split(r"(?<=[.!?])\s+", line) if not lost & set(WORD.findall(s.lower())))
-        out.append(line)
+        if line.strip("# ") or not told:
+            out.append(line)
     # A heading whose lines are all gone goes too.
     kept = [l for i, l in enumerate(out) if not l.startswith("#") or next((n for n in out[i + 1:] if n.strip()), "#")[0] != "#"]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
@@ -103,6 +109,18 @@ class Library:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA secure_delete=ON")          # deleted words are overwritten, not only unlinked
         self._migrate()
+        self.sweep()
+
+    def sweep(self):
+        """Finish deletions that a player or another app held up."""
+        for mark in self.root.glob(f"*/{GONE}"):
+            self._clear(mark.parent)
+
+    @staticmethod
+    def _clear(folder):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            (folder / GONE).touch()
 
     def close(self):
         with self.lock:
@@ -184,6 +202,7 @@ class Library:
             self.db.execute("ALTER TABLE meetings ADD COLUMN binned TEXT NOT NULL DEFAULT ''")          # when it was thrown away
             self.db.execute("ALTER TABLE meetings ADD COLUMN since REAL NOT NULL DEFAULT 0")          # sound after this still has to be transcribed
             self.db.execute("ALTER TABLE meetings ADD COLUMN copy TEXT NOT NULL DEFAULT ''")          # the Markdown file Hush wrote
+            self.db.execute("ALTER TABLE meetings ADD COLUMN auto_title INTEGER NOT NULL DEFAULT 0")          # the model chose the title
             self.db.execute(f"PRAGMA user_version={SCHEMA}")
 
     def _keep_copy(self, version):
@@ -210,8 +229,8 @@ class Library:
                 copy.close()
 
     def _forget_answers(self, uid):
-        """Answers about the meeting itself, and answers about a folder or everything that quote it."""
-        self.db.execute("DELETE FROM questions WHERE meeting=? OR instr(sources, ?)", (uid, uid))
+        """Answers about the meeting itself, and answers about a folder or everything that quote it or do not say what they quote."""
+        self.db.execute("DELETE FROM questions WHERE meeting=? OR instr(sources, ?) OR sources='[]' AND (meeting='*' OR meeting LIKE 'folder:%')", (uid, uid))
 
     def _index(self, uid):
         """Title, notes and own notes. Their row is minus the meeting's number; a transcript line has the number of the line."""
@@ -253,7 +272,7 @@ class Library:
         return dict(row) if row else None
 
     def update(self, uid, **fields):
-        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform", "notes_before", "created", "binned", "since", "copy"}
+        allowed = {"title", "notes", "jottings", "folder", "duration", "state", "stale", "platform", "notes_before", "created", "binned", "since", "copy", "auto_title"}
         if not fields or not fields.keys() <= allowed:
             raise ValueError("unknown field")
         with self.lock, self.db:
@@ -272,7 +291,7 @@ class Library:
             self.db.execute("DELETE FROM meetings WHERE id=?", (uid,))
             self._tidy()
         self._forget_in_backups(uid)
-        shutil.rmtree(self.folder(uid), ignore_errors=True)
+        self._clear(self.folder(uid))
 
     def list(self, query="", folder=None, limit=-1, binned=False):
         """Newest first. notes holds only the beginning, enough for a summary line."""
@@ -362,13 +381,16 @@ class Library:
         kept = [r for r in rows if r["end"] <= start or r["start"] >= end]
         words = lambda part: {w for r in part for w in WORD.findall(r["text"].lower()) if len(w) > 3}
         lost = words(r for r in rows if r not in kept) - words(kept)
-        notes = without(self.get(uid)["notes"] or "", start, end, lost)
+        row = self.get(uid)
+        notes = without(row["notes"] or "", start, end, lost)
+        # A title the model made may tell it as well. Without one the meeting gets a new title with its next notes.
+        title = "" if row["auto_title"] and lost & set(WORD.findall(row["title"].lower())) else row["title"]
         with self.lock, self.db:
             self.db.execute("INSERT INTO quiet VALUES (?,?,?)", (uid, start, end))
             self.db.execute("DELETE FROM tasks WHERE meeting=? AND at>=? AND at<?", (uid, int(start), end))
             self._write_segments(uid, kept)
             self._forget_answers(uid)
-            self.db.execute("UPDATE meetings SET stale=(notes<>''), notes=?, notes_before='' WHERE id=?", (notes, uid))
+            self.db.execute("UPDATE meetings SET stale=(notes<>''), notes=?, notes_before='', title=? WHERE id=?", (notes, title, uid))
             self._index(uid)
             self._tidy()
         self._forget_in_backups(uid)

@@ -17,6 +17,8 @@ LINUX = sys.platform.startswith("linux")
 MIC, CALL = "mic", "call"
 TRACKS = (MIC, CALL)
 LEGACY = {"Mikrofon": MIC, "Peserta": CALL}
+SOUNDS = set(".wav .mp3 .m4a .mp4 .mov .mkv .ogg .opus .flac .webm .aac .wma".split())
+GONE = ".gone"          # the sound of this meeting is deleted, only a player still holds a file
 
 
 def track_kind(path):
@@ -24,10 +26,47 @@ def track_kind(path):
     return LEGACY.get(stem, stem if stem in TRACKS else "import")
 
 
+def _files(folder):
+    return [p for p in sorted(Path(folder).glob("*")) if p.suffix.lower() in SOUNDS and not p.name.startswith(".") and p.is_file()]
+
+
 def tracks(folder):
-    """Audio files of a meeting, version 1 names included."""
-    found = [p for p in sorted(Path(folder).glob("*")) if p.is_file() and not p.name.startswith(".") and p.suffix != ".json"]
-    return sorted(found, key=lambda p: ("mic", "call", "import").index(track_kind(p)))
+    """Audio files of a meeting, version 1 names included. Anything else the user put in the folder is not a track."""
+    if (Path(folder) / GONE).exists():
+        return []
+    return sorted(_files(folder), key=lambda p: ("mic", "call", "import").index(track_kind(p)))
+
+
+def drop(folder):
+    """Delete the sound of a meeting. A player may still hold a file: then it counts as gone and the next call tries again.
+    Returns True when nothing is left."""
+    mark, left = Path(folder) / GONE, False
+    if not _files(folder):
+        mark.unlink(missing_ok=True)
+        return True
+    mark.touch()
+    for path in _files(folder):
+        try:
+            path.unlink()
+        except OSError:
+            left = True
+    if not left:
+        mark.unlink(missing_ok=True)
+    return not left
+
+
+def begins(folder):
+    """Seconds until the first sound. Where a recording went on after its earlier sound was deleted, the file starts with silence."""
+    first = None
+    for path in tracks(folder):
+        if track_kind(path) not in TRACKS:
+            return 0.0
+        samples, at = sound(path), 0
+        while at < len(samples) and not (some := np.flatnonzero(samples[at:at + RATE * 60])).size:
+            at += RATE * 60
+        here = at + int(some[0]) if at < len(samples) else len(samples)
+        first = here if first is None else min(first, here)
+    return (first or 0) / RATE
 
 
 class WavFile:
@@ -35,7 +74,7 @@ class WavFile:
 
     def __init__(self, path, rate=RATE):
         self.path, self.rate, self.frames = Path(path), rate, 0
-        self.handle = self.path.open("wb+")
+        self.handle = self.path.open("wb+", buffering=0)
         self.lock = threading.Lock()
         self._header()
 
@@ -44,7 +83,7 @@ class WavFile:
         """Go on at the end of a file that Hush recorded earlier."""
         wav = cls.__new__(cls)
         wav.path, wav.lock = Path(path), threading.Lock()
-        wav.handle = wav.path.open("rb+")
+        wav.handle = wav.path.open("rb+", buffering=0)
         try:
             wav.rate, channels, width, origin, wav.frames = _layout(wav.handle)
         except ValueError:
@@ -62,12 +101,14 @@ class WavFile:
         self.handle.seek(0)
         self.handle.write(b"RIFF" + struct.pack("<I", 36 + size) + b"WAVEfmt " +
                           struct.pack("<IHHIIHH", 16, 1, 1, self.rate, self.rate * 2, 2, 16) + b"data" + struct.pack("<I", size))
-        self.handle.seek(0, 2)
-        self.handle.flush()
 
     def write(self, samples):
+        """Raises OSError when the disk is full. What was written before stays whole, and writing may go on later."""
+        data = samples.astype("<i2").tobytes()
         with self.lock:
-            self.handle.write(samples.astype("<i2").tobytes())
+            self.handle.seek(44 + self.frames * 2)
+            if self.handle.write(data) != len(data):
+                raise OSError(28, "disk full")
             self.frames += len(samples)
             self._header()
 
@@ -76,13 +117,13 @@ class WavFile:
             first, last = (max(0, min(self.frames, int(t * self.rate))) for t in (start, end))
             self.handle.seek(44 + first * 2)
             self.handle.write(bytes((last - first) * 2))
-            self.handle.seek(0, 2)
-            self.handle.flush()
 
     def close(self):
         with self.lock:
-            self._header()
-            self.handle.close()
+            try:
+                self._header()
+            finally:
+                self.handle.close()
 
 
 def _layout(handle):
@@ -135,15 +176,15 @@ def decode(path):
     return floats(sound(path))
 
 
-def _read(path, take_block):
-    """Decode any file piece by piece into 16 kHz mono 16-bit blocks."""
+def _read(path, take_block, cancelled=lambda: False):
+    """Decode any file piece by piece into 16 kHz mono 16-bit blocks. InterruptedError when cancelled."""
     # Everything else goes through the FFmpeg that comes with Qt, so Hush needs no second copy.
     from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer, QUrl
     from PySide6.QtMultimedia import QAudioDecoder, QAudioFormat
     kinds = QAudioFormat.SampleFormat
     kinds = {kinds.UInt8: ("u1", 128, 128), kinds.Int16: ("<i2", 0, 32768), kinds.Int32: ("<i4", 0, 2147483648), kinds.Float: ("<f4", 0, 1)}
     app = QCoreApplication.instance() or QCoreApplication([])
-    decoder, loop, resampler, count = QAudioDecoder(), QEventLoop(), [None], [0]
+    decoder, loop, resampler, count, trouble = QAudioDecoder(), QEventLoop(), [None], [0], []
     stalled = QTimer(interval=30000, singleShot=True)
 
     def give(block):
@@ -151,7 +192,16 @@ def _read(path, take_block):
         take_block(block)
 
     def take():
-        while decoder.bufferAvailable():
+        try:          # Qt swallows what goes wrong in here
+            if cancelled():
+                raise InterruptedError
+            unpack()
+        except Exception as exc:
+            trouble.append(exc)
+            loop.quit()
+
+    def unpack():
+        while not trouble and decoder.bufferAvailable():
             block = decoder.read()          # in the file's own rate: Qt stalls on some MP3 files when asked to resample
             form = block.format()
             kind, zero, full = kinds[form.sampleFormat()]
@@ -168,6 +218,9 @@ def _read(path, take_block):
     if decoder.error() == QAudioDecoder.Error.NoError:
         loop.exec()
     take()
+    if trouble:
+        decoder.stop()
+        raise trouble[0]
     if resampler[0]:
         give(resampler[0].feed(np.zeros(resampler[0].half)))
     decoder.stop()
@@ -176,13 +229,19 @@ def _read(path, take_block):
         raise ValueError("no_audio")
 
 
-def import_audio(source, target):
-    """Store any audio or video as one 16 kHz track. Returns its length in seconds."""
-    wav = WavFile(target)
+def import_audio(source, target, cancelled=lambda: False):
+    """Store any audio or video as one 16 kHz track. Returns its length in seconds. The file appears only when it is whole."""
+    target = Path(target)
+    part = target.with_name("." + target.name)
+    wav = WavFile(part)
     try:
-        _read(source, wav.write)
+        try:
+            _read(source, wav.write, cancelled)
+        finally:
+            wav.close()
+        os.replace(part, target)
     finally:
-        wav.close()
+        part.unlink(missing_ok=True)
     return wav.frames / RATE
 
 
@@ -379,6 +438,7 @@ class Track:
         self.wav = WavFile.again(path) if recorder.first and path.exists() else WavFile(path)
         self.level = 0.0
         self.plug(rate, channels)
+        self.pad(int(recorder.first * RATE) - self.wav.frames)          # what is new starts after everything that was there
 
     def plug(self, rate, channels):
         """Use a device from now on. Sound of the previous one still in the inbox keeps its own rate."""
@@ -388,6 +448,10 @@ class Track:
         self.recorder.inbox.put((self, self.source, data, time.monotonic()))
 
     def process(self, source, data, arrived):
+        with self.recorder.gate:          # nothing may slip in while the last seconds are being hushed
+            self._process(source, data, arrived)
+
+    def _process(self, source, data, arrived):
         rec = self.recorder
         if rec.paused:
             self.level = 0.0
@@ -397,12 +461,17 @@ class Track:
         if not len(block):
             return
         # Loopback devices stop calling back while nothing plays. Fill the hole so both tracks share one clock.
+        # No two devices run equally fast either: over hours they drift apart. That is evened out where nobody speaks.
         behind = int(rec.clock(arrived) * RATE) - self.wav.frames - len(block)
-        if behind > RATE * 0.4:
+        calm = np.abs(block).max() < 100
+        if behind > RATE * (0.2 if calm else 0.4):
             self.pad(behind)
+        elif calm and behind < RATE * -0.1:
+            return
         if rec.off_record or self.wav.frames < rec.mute_until * RATE:
             block = np.zeros_like(block)
         self.level = float(np.sqrt(np.mean((block / 32768.0) ** 2))) if len(block) else 0.0
+        rec.heard = rec.heard or self.level > 0.0015
         self.write(block)
 
     def pad(self, frames):
@@ -423,9 +492,10 @@ class Recorder:
 
     ASLEEP = 20          # seconds without a turn of the writer: the computer slept
 
-    def __init__(self, folder, listener=None, first=0.0, on_wake=None):
-        """first: seconds already recorded, when a finished meeting goes on."""
-        self.folder, self.listener, self.first, self.on_wake = Path(folder), listener, first, on_wake
+    def __init__(self, folder, listener=None, first=0.0, on_wake=None, on_full=None):
+        """first: seconds already recorded, when a finished meeting goes on. on_full: the sound cannot be saved, called once."""
+        self.folder, self.listener, self.first, self.on_wake, self.on_full = Path(folder), listener, first, on_wake, on_full
+        self.gate, self.heard = threading.Lock(), False
         self.inbox, self.tracks, self.streams = queue.Queue(), {}, {}
         self.api = None
         self.paused = self.off_record = False
@@ -546,6 +616,11 @@ class Recorder:
             track, source, data, arrived = item
             try:
                 track.process(source, data, arrived)
+            except OSError:
+                self.overflows += 1
+                if self.on_full:
+                    self.on_full()
+                    self.on_full = None
             except Exception:
                 self.overflows += 1
             turn = time.monotonic()
@@ -562,6 +637,10 @@ class Recorder:
 
     def go_off_record(self, on):
         """While off the record, silence is written instead of sound."""
+        with self.gate:
+            self._go_off_record(on)
+
+    def _go_off_record(self, on):
         if on and not self.off_record:
             self.off_record, self.off_began = True, self.clock()
         elif not on and self.off_record:
@@ -572,12 +651,13 @@ class Recorder:
 
     def hush_back(self, length=30):
         """Erase the last seconds that were already written."""
-        end = self.clock()
-        start = max(0.0, self.first, end - length)
-        self.mute_until = end
-        for track in self.tracks.values():
-            track.wav.silence(start, end)
-        self.quiet.append((start, end))
+        with self.gate:
+            end = self.clock()
+            start = max(0.0, self.first, end - length)
+            self.mute_until = end
+            for track in self.tracks.values():
+                track.wav.silence(start, max(end, track.wav.frames / RATE))          # a fast device is a little ahead of the clock
+            self.quiet.append((start, end))
         return start, end
 
     def stop(self):
@@ -589,8 +669,12 @@ class Recorder:
             self.writer.join(20)
             self.writer = None
         for track in self.tracks.values():
-            missing = int(final * RATE) - track.wav.frames
-            if missing > 0:
-                track.pad(missing)
-            track.wav.close()
+            try:
+                track.pad(int(final * RATE) - track.wav.frames)
+            except OSError:          # a full disk: what is there stays
+                pass
+            try:
+                track.wav.close()
+            except OSError:
+                pass
         return final

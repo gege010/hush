@@ -8,8 +8,10 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+import zlib
 
 from . import export
+from .audio import GONE
 
 DATABASE = "library.sqlite3"
 MARK = "hush: "
@@ -26,10 +28,11 @@ def backup(database, target, report=lambda fraction: None, cancelled=lambda: Fal
         source = sqlite3.connect(database)
         try:
             source.execute("VACUUM INTO ?", (str(copy),))
-            ids = [r[0] for r in source.execute("SELECT id FROM meetings WHERE state<>'recording'")]
+            ids = [r[0] for r in source.execute("SELECT id FROM meetings")]
         finally:
             source.close()
-        files = [p for uid in ids for p in sorted((database.parent / uid).glob("*")) if p.is_file()]
+        kept = lambda p: p.is_file() and not p.name.startswith(".") and (p.suffix == ".json" or not (p.parent / GONE).exists())
+        files = [p for uid in ids for p in sorted((database.parent / uid).glob("*")) if kept(p)]
         total, done = sum(p.stat().st_size for p in files) or 1, 0
         if shutil.disk_usage(target.parent).free < total + copy.stat().st_size:
             raise ValueError("disk")
@@ -42,7 +45,7 @@ def backup(database, target, report=lambda fraction: None, cancelled=lambda: Fal
                     size = path.stat().st_size
                     out.write(path, f"{path.parent.name}/{path.name}", zipfile.ZIP_DEFLATED, 1)
                     done += size
-                    report(done / total)
+                    report(min(1.0, done / total))
             os.replace(part, target)
         finally:
             part.unlink(missing_ok=True)
@@ -82,10 +85,17 @@ def restore(library, source, report=lambda fraction: None):
                 for index, row in enumerate(rows):
                     folder = library.folder(row["id"])
                     folder.mkdir(exist_ok=True)
-                    for info, name in sizes.get(row["id"], []):
-                        with box.open(info) as packed, open(folder / name, "wb") as out:
-                            shutil.copyfileobj(packed, out, 1 << 20)
-                    _adopt(library, old, row)
+                    try:
+                        for info, name in sizes.get(row["id"], []):
+                            with box.open(info) as packed, open(folder / name, "wb") as out:
+                                shutil.copyfileobj(packed, out, 1 << 20)
+                        _adopt(library, old, row)
+                    except (zipfile.BadZipFile, zlib.error, EOFError):          # a damaged file: what came before it stays
+                        shutil.rmtree(folder, ignore_errors=True)
+                        raise ValueError("bad_backup") from None
+                    except BaseException:
+                        shutil.rmtree(folder, ignore_errors=True)
+                        raise
                     report((index + 1) / len(rows))
             known = library.known_voices()
             for name, print_ in old.known_voices().items():
@@ -98,7 +108,8 @@ def restore(library, source, report=lambda fraction: None):
 
 def _adopt(library, old, row):
     uid = row["id"]
-    row = row | {"copy": "", "state": "ready" if row["state"] != "failed" else "failed"}
+    # What was still being recorded or transcribed when the backup was made is picked up again.
+    row = row | {"copy": "", "state": {"recording": "waiting", "transcribing": "waiting"}.get(row["state"], row["state"])}
     with library.lock, library.db:
         row["number"] = library.db.execute("SELECT coalesce(max(number),0)+1 FROM meetings").fetchone()[0]
         library.db.execute(f"INSERT INTO meetings({','.join(row)}) VALUES ({','.join('?' * len(row))})", tuple(row.values()))
@@ -112,12 +123,23 @@ def _adopt(library, old, row):
 # A folder of Markdown files ------------------------------------------------------
 
 def _mine(path, uid):
-    """True when Hush wrote this file for this meeting. Any other file is left alone."""
+    """True when Hush wrote this file for this meeting. Any other file is left alone. OSError when it cannot be read now."""
     try:
         with open(path, encoding="utf-8") as handle:
-            return any(line.strip() == MARK + uid for line in handle.read(3000).split("---")[1].splitlines())
-    except (OSError, UnicodeDecodeError, IndexError):
-        return False
+            if handle.readline().strip() != "---":
+                return False
+            for line in handle:
+                if line.strip() in ("---", MARK + uid):
+                    return line.strip() != "---"
+    except (FileNotFoundError, NotADirectoryError, UnicodeDecodeError):
+        pass
+    return False
+
+
+def away(path):
+    """The drive or folder this file is on is not there now, so nothing can be said about the file."""
+    path = Path(path)
+    return not path.exists() and not Path(path.anchor).exists()
 
 
 def write_copy(folder, meeting, segments, people, words):
@@ -125,7 +147,8 @@ def write_copy(folder, meeting, segments, people, words):
     folder, uid = Path(folder), meeting["id"]
     folder.mkdir(parents=True, exist_ok=True)
     moment = datetime.fromisoformat(meeting["created"]).replace(tzinfo=timezone.utc).astimezone()
-    title = " ".join(re.sub(r'[\\/:*?"<>|#^\[\]\x00-\x1f]', " ", meeting["title"] or "Hush").split()).strip(". ")[:90] or "Hush"
+    title = " ".join(re.sub(r'[\\/:*?"<>|#^\[\]\x00-\x1f]', " ", meeting["title"] or "Hush").split()).strip(". ")
+    title = title.encode()[:150].decode(errors="ignore").strip(". ") or "Hush"          # file systems count bytes
     path, count = folder / f"{moment:%Y-%m-%d} {title}.md", 1
     while path.exists() and not _mine(path, uid):
         count += 1
@@ -136,14 +159,18 @@ def write_copy(folder, meeting, segments, people, words):
     about += [f"folder: {quote(meeting['folder'])}"] if meeting["folder"] else []
     about += ["people:", *(f"  - {quote(name)}" for name in people)] if people else []
     about += [MARK + uid, f"link: hush://meeting/{uid}", "---", ""]
-    part = path.with_suffix(".part")
-    part.write_text("\n".join(about) + export.markdown(meeting, segments, words), encoding="utf-8", newline="\n")
-    os.replace(part, path)
-    if meeting["copy"] and Path(meeting["copy"]) != path:
-        drop_copy(meeting)
+    part = folder / f".{uid}.part"
+    try:
+        part.write_text("\n".join(about) + export.markdown(meeting, segments, words), encoding="utf-8", newline="\n")
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
     return str(path)
 
 
-def drop_copy(meeting):
-    if meeting.get("copy") and _mine(meeting["copy"], meeting["id"]):
-        Path(meeting["copy"]).unlink(missing_ok=True)
+def drop_copy(path, uid):
+    """Take back a file Hush wrote. OSError when that is not possible now."""
+    if path and away(path):
+        raise OSError("drive is away")
+    if path and _mine(path, uid):
+        Path(path).unlink(missing_ok=True)

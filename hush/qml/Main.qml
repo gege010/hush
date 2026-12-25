@@ -63,6 +63,7 @@ Window {
     Component.onCompleted: { restorePlace(); if (!hush.setup.ready && !hush.settings.setup_seen) page = "setup" }
     onClosing: e => {
         keepPlace()
+        meetingView.settle()
         if (hush.settings.resident && hush.settings.background && !leaving) {
             e.accepted = false
             win.hide()
@@ -100,6 +101,8 @@ Window {
         function onOpened(uid) { win.page = "meeting"; hush.setScope("") }
         function onShown() { win.forward() }
         function onToast(message) { toast.show(message) }
+        function onAlarm(message) { toast.show(message); if (!win.active && tray.visible) { tray.about = ""; tray.showMessage("Hush", message) } }
+        function onEnded(uid) { if (win.page === "record") hush.open(uid) }
         function onBinnedOne(uid) { toast.show(hush.t.binned, hush.t.undo, () => hush.restore(uid)) }
         function onReady(uid, title) { if (!win.active && tray.visible) { tray.about = uid; tray.showMessage(hush.t.notes_ready, title) } }
         function onRecordingChanged() { if (hush.recording.on && !win.wasRecording) win.page = "record"; win.wasRecording = hush.recording.on; if (!hush.recording.on && win.page === "record") win.page = "home" }

@@ -49,11 +49,25 @@ Item {
     Shortcut { sequence: "Left"; enabled: v.free; onActivated: v.seek(Math.max(0, v.position - 5)) }
     Shortcut { sequence: "Right"; enabled: v.free; onActivated: v.seek(Math.min(v.m.duration, v.position + 5)) }
     signal gone()
-    onMChanged: if (m.id !== openId) { openId = m.id || ""; stop(); position = 0; editing = false; only = ""; finding = false; seek_.text = ""; title.text = m.raw_title || ""; if (!m.id) gone() } else if (!title.activeFocus) title.text = m.raw_title || ""
+    // Another meeting may open while something is half typed: by a link, a notification, or a call that ended.
+    function settle() {
+        if (!openId) return
+        if (editing) { editing = false; hush.setNotes(openId, editor.text) }
+        if (title.activeFocus) hush.setTitle(openId, title.text)
+    }
+    function leave() {
+        const id = openId, words = editing ? editor.text : null, name = title.activeFocus ? title.text : ""
+        editing = false
+        for (const d of [remove, erase, rename, word, folder, fix, again, jot, when, pair]) d.close()
+        menu.close(); save.close()
+        if (id && (words !== null || name)) Qt.callLater(() => { if (words !== null) hush.setNotes(id, words); if (name) hush.setTitle(id, name) })
+    }
+    onMChanged: if (m.id !== openId) { leave(); openId = m.id || ""; stop(); position = 0; editing = false; only = ""; finding = false; seek_.text = ""; title.text = m.raw_title || ""; if (!m.id) gone() } else if (!title.activeFocus) title.text = m.raw_title || ""
     onPanelChanged: if (panel === 1) hush.setScope("")
 
     // Both tracks play together, so nothing has to be mixed to disk.
-    Instantiator { id: players; model: v.m.audio || []; delegate: MediaPlayer { source: modelData; audioOutput: AudioOutput {} playbackRate: v.speed } }
+    Instantiator { id: players; model: v.m.audio || []; delegate: MediaPlayer { source: modelData; audioOutput: AudioOutput {} playbackRate: v.speed }
+        onObjectRemoved: (i, p) => { p.stop(); p.source = "" } }          // lets go of the file at once
     function each(f) { for (let i = 0; i < players.count; i++) if (players.objectAt(i)) f(players.objectAt(i)) }
     function play() { if (!players.count) return; if (position >= m.duration - 0.2) position = 0; each(p => { p.position = position * 1000; p.play() }); playing = true }
     function pause() { each(p => p.pause()); playing = false }
@@ -71,7 +85,7 @@ Item {
         color: Theme.ink; selectionColor: Theme.glow; selectedTextColor: Theme.ink; selectByMouse: true
         font { family: Theme.family; pixelSize: Theme.heading; weight: Font.Medium; letterSpacing: -0.5 }
         Accessible.name: hush.t.rename
-        onEditingFinished: hush.setTitle(v.m.id, text)
+        onEditingFinished: { hush.setTitle(v.m.id, text); if (!text.trim()) text = v.m.raw_title || "" }
     }
     Row {
         x: 48; y: 68; spacing: 16
@@ -97,7 +111,7 @@ Item {
                     MenuRow { width: 250; visible: !!v.m.can_undo; icon_: "undo"; text: hush.t.undo_notes; enabled: !v.m.busy; onClicked: { menu.close(); hush.undoNotes(v.m.id) } }
                     MenuRow { width: 250; visible: v.segs.length > 0; icon_: "search"; text: hush.t.fix_word; enabled: !v.m.busy; onClicked: { menu.close(); word.open() } }
                     MenuRow { width: 250; visible: !!v.m.has_audio; icon_: "mic"; text: v.segs.length ? hush.t.transcribe_again : hush.t.transcribe; enabled: !v.m.busy; onClicked: { menu.close(); v.segs.length ? again.open() : hush.transcribe(v.m.id) } }
-                    MenuRow { width: 250; visible: !hush.recording.on && v.segs.length > 0; icon_: "mic"; text: hush.t.go_on; enabled: !v.m.busy; onClicked: { menu.close(); v.stop(); v.each(p => p.source = ""); hush.goOn(v.m.id) } }
+                    MenuRow { width: 250; visible: !hush.recording.on && v.m.duration + v.segs.length > 0; icon_: "mic"; text: hush.t.go_on; enabled: !v.m.busy; onClicked: { menu.close(); v.stop(); v.each(p => p.source = ""); hush.goOn(v.m.id) } }
                     MenuRow { width: 250; visible: !v.m.jottings; icon_: "plus"; text: hush.t.add_own; onClicked: { menu.close(); jot.open() } }
                     Rectangle { width: 250; height: 1; color: Theme.rule }
                     MenuRow { width: 250; visible: v.segs.length > 0; icon_: "copy"; text: hush.t.copy_transcript; onClicked: { menu.close(); hush.copyMeeting(true) } }
@@ -171,9 +185,9 @@ Item {
                     width: parent.width; spacing: 12; bottomPadding: 18
                     Row {
                         spacing: 12
-                        Label { text: v.working ? hush.work.label : hush.t.s_waiting; font.pixelSize: Theme.px(17); font.weight: Font.DemiBold; color: Theme.lamp; anchors.verticalCenter: parent.verticalCenter }
+                        Label { text: v.working ? hush.work.label : v.m.recording ? hush.t.s_recording : hush.t.s_waiting; font.pixelSize: Theme.px(17); font.weight: Font.DemiBold; color: Theme.lamp; anchors.verticalCenter: parent.verticalCenter }
                         Label { visible: v.working && hush.work.progress > 0.01; text: Math.round(hush.work.progress * 100) + "%"; color: Theme.soft; anchors.verticalCenter: parent.verticalCenter }
-                        Btn { visible: v.working; text: hush.t.stop; onClicked: hush.stopWork() }
+                        Btn { visible: !v.m.recording; text: hush.t.stop; onClicked: v.working ? hush.stopWork() : hush.leaveQueue(v.m.id) }
                     }
                     Rectangle { visible: v.working && hush.work.progress > 0; width: parent.width; height: 2; radius: 1; color: Theme.rule; Rectangle { width: parent.width * hush.work.progress; height: 2; radius: 1; color: Theme.lamp; Behavior on width { NumberAnimation { duration: Theme.still ? 0 : 300 } } } }
                     Label { visible: v.writing; width: parent.width; wrapMode: Text.Wrap; textFormat: Text.MarkdownText; text: v.writing ? hush.work.preview : ""; font.family: Theme.readingFamily; font.pixelSize: Theme.px(16); lineHeight: 1.4 }
@@ -229,7 +243,7 @@ Item {
                 }
             }
         }
-        Area { id: editor; visible: v.editing; x: 48; width: split.half - 72; height: parent.height - 24 }
+        Area { id: editor; objectName: "editor"; visible: v.editing; x: 48; width: split.half - 72; height: parent.height - 24 }
         // Transcript, Ask, People --------------------------------------------
         Rectangle {
             visible: v.aside
@@ -299,7 +313,7 @@ Item {
                             Btn { implicitHeight: 28; implicitWidth: 30; icon_: "hush"; tip: hush.t.hush_line; onClicked: { erase.a = modelData.start; erase.b = modelData.end; erase.open() } } }
                     }
                 }
-                Label { visible: !lines.count; x: 12; y: 10; text: v.m.busy ? (hush.t.s_transcribing + "…") : hush.t.empty_transcript_view; color: Theme.soft }
+                Label { visible: !lines.count; x: 12; y: 10; text: v.m.busy && !v.m.recording && !v.writing ? (hush.t.s_transcribing + "…") : hush.t.empty_transcript_view; color: Theme.soft }
             }
             Chat { visible: v.panel === 1; anchors { fill: parent; topMargin: 40 } side: 24 }
             Column {

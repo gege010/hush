@@ -16,6 +16,9 @@ class FakeEngine:
     def __init__(self, *replies):
         self.replies, self.seen = list(replies), []
 
+    def interrupt(self):
+        pass
+
     def tokens(self, model, text):
         return len(text) // 3
 

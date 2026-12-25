@@ -144,6 +144,10 @@ TEXT = {
     "e_network": ("Tidak bisa tersambung. Periksa internet, lalu lanjutkan unduhan.", "Could not connect. Check your internet, then resume the download."), "e_unsupported_platform": ("Mesin AI belum tersedia untuk jenis komputer ini.", "The AI engine is not available for this kind of computer."),
     "e_hotkey": ("Pintasan dikte sedang dipakai aplikasi lain.", "Another app is using the dictation shortcut."), "e_live_missed": ("Sebagian transkrip langsung terlewat. Transkrip akhir akan lengkap.", "Some live text was skipped. The final transcript will be complete."),
     "e_unknown": ("Terjadi masalah: {0}", "Something went wrong: {0}"), "e_webhook": ("Catatan tersimpan, tetapi webhook gagal.", "Notes saved, but the webhook failed."), "e_not_wav": ("Audio rapat ini tidak bisa diubah.", "This meeting's audio cannot be changed."), "e_disk": ("Ruang penyimpanan tidak cukup.", "There is not enough disk space."),
+    "e_disk_recording": ("Penyimpanan penuh, jadi suara tidak lagi tersimpan. Kosongkan ruang dan rekaman akan berlanjut.", "The disk is full, so sound is no longer saved. Free some space and the recording goes on."),
+    "e_hears_nothing": ("Hush belum mendengar suara apa pun. Periksa mikrofon dan suara peserta di Pengaturan.", "Hush has not heard anything yet. Check the microphone and call audio in Settings."),
+    "e_locked": ("File itu sedang dibuka aplikasi lain atau tidak boleh ditulis.", "That file is open in another app or cannot be written."),
+    "event_now": ("{0} mulai sekarang", "{0} starts now"),
 }
 
 

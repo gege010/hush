@@ -70,7 +70,7 @@ class LibraryTests(unittest.TestCase):
         uid = lib.new("Lama")
         with lib.db:
             lib.db.execute("DROP TABLE known_voices")
-            for name in ("binned", "since", "copy"):
+            for name in ("binned", "since", "copy", "auto_title"):
                 lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
             lib.db.execute("ALTER TABLE meetings DROP COLUMN notes_before")
             lib.db.execute("ALTER TABLE meetings DROP COLUMN number")
@@ -82,7 +82,7 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue((self.root / "library.v2-backup.sqlite3").exists())
         self.assertEqual(len(lib.list("lama")), 1)
         with lib.db:
-            for name in ("binned", "since", "copy"):
+            for name in ("binned", "since", "copy", "auto_title"):
                 lib.db.execute(f"ALTER TABLE meetings DROP COLUMN {name}")
             lib.db.execute("PRAGMA user_version=3")
         lib.close()

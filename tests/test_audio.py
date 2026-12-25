@@ -123,6 +123,26 @@ class AudioTests(unittest.TestCase):
         self.track.wav.close()
         self.assertEqual(int(np.abs(read(self.folder / "call.wav")).max()), 0)
 
+    def test_devices_that_run_too_fast_or_too_slow_stay_on_the_clock(self):
+        for speed in (1.004, 0.996):
+            rec = self.recorder()
+            for i in range(6000):          # five minutes, a quiet half second in every five
+                self.push(rec, 0.05 * (i + 1), 0.05 * speed, 0 if i % 100 < 10 else 6000)
+            self.track.wav.close()
+            self.assertAlmostEqual(self.track.wav.frames / audio.RATE, 300, delta=0.25)
+            data = np.abs(read(self.folder / "call.wav")) > 100
+            edges = np.flatnonzero(np.diff(data.astype(int)))
+            self.assertGreater(np.diff(edges).min(), 1500, "no hole inside the speech")
+
+    def test_hush_back_reaches_a_device_that_is_ahead(self):
+        rec = self.recorder()
+        rec.began = time.monotonic() - 10
+        self.push(rec, 9.5, 9.5)
+        self.track.write(np.full(16000, 5000, "<i2"))          # half a second ahead of the clock
+        rec.hush_back(30)
+        self.track.wav.close()
+        self.assertEqual(int(np.abs(read(self.folder / "call.wav")).max()), 0)
+
     def test_file_is_readable_after_a_crash(self):
         rec = self.recorder()
         self.push(rec, 0.5)

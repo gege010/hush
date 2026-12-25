@@ -5,7 +5,11 @@ Item {
     id: rec
     readonly property var r: hush.recording
     property string shownFor: ""
-    onRChanged: if (r.on && shownFor !== r.uid) { shownFor = r.uid; title.text = r.title; jot.text = r.jottings }
+    onRChanged: {
+        if (r.on && shownFor !== r.uid) { shownFor = r.uid; title.text = r.title; jot.text = r.jottings }
+        // It may also end from the tray, a shortcut or by itself, a moment after the last letter.
+        else if (!r.on && shownFor) { const id = shownFor; shownFor = ""; if (saver.running) hush.setJottings(id, jot.text); if (title.activeFocus) hush.setTitle(id, title.text) }
+    }
     Component.onCompleted: rChanged()
     function mark() {
         const stamp = "[" + hush.elapsed + "] "
@@ -20,7 +24,7 @@ Item {
         color: Theme.ink; selectionColor: Theme.glow; selectedTextColor: Theme.ink; selectByMouse: true
         font { family: Theme.family; pixelSize: Theme.heading; weight: Font.Medium; letterSpacing: -0.5 }
         Accessible.name: hush.t.new_meeting
-        onEditingFinished: hush.setTitle(rec.r.uid, text)
+        onEditingFinished: { hush.setTitle(rec.r.uid, text); if (!text.trim()) text = rec.r.title || "" }
     }
     Row {
         anchors { right: parent.right; rightMargin: 48; verticalCenter: title.verticalCenter }
@@ -45,11 +49,20 @@ Item {
                 acceptedButtons: Qt.NoButton
                 id: lines
                 width: parent.width; height: parent.height - 32
-                model: hush.lines; clip: true; spacing: 12
+                clip: true; spacing: 12
                 boundsBehavior: Flickable.StopAtBounds
+                // New lines follow at the end, unless the user scrolled up to read something again.
                 property bool stick: true
-                onMovementEnded: stick = atYEnd
-                onCountChanged: if (stick) Qt.callLater(positionViewAtEnd)
+                property bool filling: false
+                readonly property var rows: hush.lines
+                onContentYChanged: if (!filling) stick = atYEnd
+                onRowsChanged: {
+                    const y = contentY
+                    filling = true
+                    model = rows
+                    forceLayout()
+                    if (stick) { positionViewAtEnd(); Qt.callLater(() => { positionViewAtEnd(); filling = false }) } else { contentY = y; filling = false }
+                }
                 T.ScrollBar.vertical: Bar {}
                 delegate: Column {
                     width: ListView.view.width - 14; spacing: 2
@@ -72,7 +85,7 @@ Item {
             Btn { text: hush.t.hush_30; icon_: "hush"; implicitHeight: 42; onClicked: { hush.hushBack(); line.pluck(line.width * 0.5, -0.3) } }
             Btn { text: rec.width < 780 ? "" : hush.t.mark; tip: text ? "" : hush.t.mark; icon_: "mark"; implicitHeight: 42; onClicked: rec.mark() }
             Btn { readonly property string says: rec.r.paused ? hush.t.resume : hush.t.pause; text: rec.width < 780 ? "" : says; tip: text ? "" : says; icon_: rec.r.paused ? "play" : "pause"; implicitHeight: 42; onClicked: hush.togglePause() }
-            Btn { kind: "filled"; text: hush.t.finish; icon_: "stop"; implicitHeight: 42; onClicked: { hush.setJottings(rec.r.uid, jot.text); hush.setTitle(rec.r.uid, title.text); hush.finish(true) } }
+            Btn { kind: "filled"; text: hush.t.finish; icon_: "stop"; implicitHeight: 42; onClicked: { hush.finish(true) } }
         }
     }
 }

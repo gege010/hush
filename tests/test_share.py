@@ -48,6 +48,10 @@ class ShareTests(unittest.TestCase):
             return len(json.loads(out.splitlines()[0])["result"]["tools"])
         self.assertEqual((names(), lib.get(uid)["title"]), (3, "Lama"))
         self.assertEqual((names("--allow-changes"), lib.get(uid)["title"], lib.get(uid)["jottings"]), (6, "Baru", "Ingat"))
+        self.assertEqual(set((lib.root / "copies.due").read_text().split()), {uid}, "the Markdown copy follows")
+        for bad in ({"title": " "}, {"folder": "::bin"}):
+            with self.assertRaises(ValueError):
+                share.change(lib.path, uid, **bad)
         lib.close()
 
     def test_a_redirect_is_listed_and_may_not_lead_to_plain_or_local_addresses(self):
@@ -86,6 +90,13 @@ class CalendarTests(unittest.TestCase):
         found = [(r["title"], datetime.fromisoformat(r["start"]).astimezone(timezone.utc).strftime("%d %H")) for r in rows]
         self.assertEqual(found, [("Stand-up", "23 02"), ("Stand-up pindah", "25 09"), ("Stand-up", "26 02")])
         self.assertEqual((rows[0]["platform"], rows[0]["link"]), ("Zoom", "https://us02web.zoom.us/j/123"))
+
+    def test_invited_people_have_names(self):
+        lines = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:a", "SUMMARY:Anggaran", "DTSTART:20261226T020000Z", "ORGANIZER;CN=Rani Putri:mailto:r@example.com",
+                 "ATTENDEE;CN=\"Dimas\":mailto:d@example.com", "ATTENDEE;CN=s@example.com:mailto:s@example.com", "ATTENDEE:mailto:x@example.com", "END:VEVENT",
+                 "BEGIN:VEVENT", "UID:b", "SUMMARY:Sendiri", "DTSTART:20261226T030000Z", "END:VEVENT", "END:VCALENDAR", ""]
+        rows = meetings.events("\r\n".join(lines).encode(), now=datetime(2026, 12, 25, tzinfo=timezone.utc))
+        self.assertEqual([r["people"] for r in rows], [["Rani Putri", "Dimas"], []])
 
     def test_lookalike_links_are_refused(self):
         for link in ("https://zoom.us.example.com/j/1", "http://zoom.us/j/1", "https://a@zoom.us/j/1"):

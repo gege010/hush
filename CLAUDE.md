@@ -70,6 +70,11 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 - QML reads a property again before any Python slot of the same signal runs. Lists and the open meeting are cached, so properties use `listsRead` and `meetingRead`, sent after the cache is emptied. In Python keep emitting `changed` and `meetingChanged`.
 - A `QMimeData` made in Python crashes when Hush closes. `_to_clipboard` lets Qt make it.
 - Thrown-away meetings stay in the table with `binned` set. A new query over meetings must skip them. `since` is where a recording went on; only sound after it is transcribed.
+- Whatever a job hands in goes through `_hand_in`, and hushing or erasing calls `_start_over`. A result made from words that were hushed meanwhile is thrown away and made again. A new kind of job needs both.
+- `state` in the library says what to do after the next start: `waiting`, `transcribing`, `writing` are picked up by `_resume`. Do not set `ready` when Hush is closing. An import keeps its source in `.source` until the sound is whole.
+- A player or another app can hold a file. Delete sound with `audio.drop`, meetings with `lib.delete`; both leave a mark and try again later. Markdown copies that fail wait in `copies.due`.
+- `hush.t` is a `QQmlPropertyMap`. A plain dictionary would be copied whole for every word on the screen.
+- Say things that cannot wait with `warn` (window and tray), the rest with `say`.
 - Markdown copies live outside the library, so everything that hushes, erases or renames must go through `_copy_soon` or `keep.drop_copy`.
 - The native title bar is gone on Windows: `Main.qml` sets the window flags and `app.py` (`native_frame`) gives back snapping and round corners. Without `CustomizeWindowHint` Qt draws a second icon and title.
 - `QuietLine` redraws about 25 times a second only while it moves. Keep it that way; measure before adding strokes.

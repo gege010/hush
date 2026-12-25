@@ -1,5 +1,6 @@
 """The real window, driven through the backend, with the models replaced by fakes."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -200,6 +201,8 @@ class AppTests(unittest.TestCase):
         for uid in ids:
             wav = audio.WavFile(self.hush.lib.folder(uid) / "mic.wav")
             wav.close()
+        for uid in ids[:2]:
+            os.utime(self.hush.lib.folder(uid) / "mic.wav", (1.6e9, 1.6e9))
         for uid in (ids[0], ids[2]):
             self.hush.lib.set_segments(uid, parse_transcript("[00:01] A · Halo"))
         with self.hush.lib.db:
@@ -207,6 +210,10 @@ class AppTests(unittest.TestCase):
         self.hush.set("audio_days", "30")
         self.assertEqual([len(audio.tracks(self.hush.lib.folder(u))) for u in ids], [0, 1, 1])
         self.assertEqual(len(self.hush.lib.segments(ids[0])), 1)
+        # An old meeting that was imported, or recorded on, today keeps its new sound.
+        audio.WavFile(self.hush.lib.folder(ids[0]) / "mic.wav").close()
+        self.hush._drop_old_audio()
+        self.assertEqual(len(audio.tracks(self.hush.lib.folder(ids[0]))), 1)
         self.hush.set("audio_days", "")
 
     def test_a_call_is_recorded_by_itself_only_when_asked(self):

@@ -29,6 +29,8 @@ Hush records your meetings, writes the transcript, tells speakers apart, and tur
 - **Shortcuts from any app** (Windows): start or finish with `Ctrl+Alt+Shift+R`, go off the record with `O`, hush the last 30 seconds with `H`. Hush can also hide itself while you share your screen.
 - **Keeps up with you.** Change headsets in the middle of a call and the recording goes on. Recordings can be deleted by themselves after 7, 30 or 90 days, while the words stay.
 - **Live captions, calendar, call detection and dictation** into any app with Ctrl+Alt+Space, or the next free shortcut (Windows).
+- **It speaks up in time.** Hush warns you while you record when it hears nothing, when the disk is full, or when the microphone is gone, also when another window is in front.
+- **Your calendar does the typing.** A recording takes the title and the invited people of the meeting that is planned now, and Hush reminds you when it starts.
 - **Stays out of the way.** Close the window and Hush waits near the clock, ready to offer a recording when a call starts. You can switch that off.
 - **Import** audio, video, subtitles and text. **Export** to Word, PDF, Markdown, SRT and a web page that opens anywhere.
 - **Works with your tools** through a local MCP server (read only unless you allow changes), a command line, links that open a meeting, and a signed webhook that carries only a meeting id.
@@ -98,6 +100,8 @@ Add Hush to any MCP client:
 ```
 
 From source, use `python -m hush.share mcp`, `python -m hush.share search "launch date"`, or `python -m hush.share backup Hush.zip` for a backup on a schedule of your own.
+
+`Hush.exe --record` and `Hush.exe --finish` start and end a recording, for a script or a key on your desk. A link on a web page can open a meeting, but it can never start a recording.
 
 ## Good to know
 

@@ -6,6 +6,7 @@ import queue
 import re
 import sys
 import threading
+import time
 import types
 
 import numpy as np
@@ -14,7 +15,8 @@ from . import catalog
 from .audio import CALL, MIC, RATE, floats, pieces, sound, track_kind, tracks
 
 _lock = threading.Lock()
-_loaded = {}
+_loaded, _used = {}, [0.0]
+IDLE_SECONDS = 240
 PARAKEET = "parakeet-v3"
 PARAKEET_KNOWS = set("en es fr de bg hr cs da nl et fi el hu it lv lt mt pl pt ro sk sl sv ru uk".split())
 
@@ -42,6 +44,7 @@ def _whisper():
 
 
 def _model(model_id):
+    _used[0] = time.monotonic()
     if model_id not in _loaded:
         while len(_loaded) > 1:          # Parakeet may keep one Whisper beside it, for languages it does not know
             _loaded.pop(next(iter(_loaded)))
@@ -63,6 +66,16 @@ def unload():
     with _lock:
         _loaded.clear()
         gc.collect()
+
+
+def rest():
+    """Give the memory back after a few idle minutes."""
+    if _loaded and time.monotonic() - _used[0] > IDLE_SECONDS and _lock.acquire(blocking=False):
+        try:
+            _loaded.clear()
+            gc.collect()
+        finally:
+            _lock.release()
 
 
 def suited(model_id, language, samples=None, usual=""):
@@ -234,6 +247,7 @@ class Live(threading.Thread):
         self.pending = queue.Queue(maxsize=12)
         self.buffers, self.missed = {}, 0
         self.recent = []
+        self.usual, self.sure, self.count = "", 0, 0          # language heard, how often in a row, pieces so far
 
     def feed(self, kind, start, block):
         """Called on the recorder's writer thread."""
@@ -272,15 +286,24 @@ class Live(threading.Thread):
             self._cut(kind)
         self.pending.put(None)
 
+    def words(self, samples):
+        """A few words are easily taken for another language, so one counts only when heard twice in a row, and is checked again now and then."""
+        self.count += 1
+        known = self.usual if self.sure >= 2 and self.count % 12 else ""
+        rows, heard = transcribe(samples, self.model_id, self.language or known, self.vocabulary)
+        if rows and heard and not self.language and not known:
+            self.sure = self.sure + 1 if heard == self.usual else 1
+            self.usual = heard
+        return rows
+
     def run(self):
         while (item := self.pending.get()) is not None:
             kind, start, block = item
             try:
-                rows, language = transcribe(block.astype(np.float32) / 32768, self.model_id, self.language, self.vocabulary)
+                rows = self.words(block.astype(np.float32) / 32768)
             except Exception as exc:
                 self.on_problem(str(exc))
                 return
-            self.language = self.language or language          # MIXED stays MIXED
             for row in rows:
                 row = {"start": start + row["start"], "end": start + row["end"], "text": row["text"]}
                 if kind == MIC and not without_echo([row], [r for k, r in self.recent if k == CALL]):

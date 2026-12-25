@@ -37,6 +37,13 @@ def _local(value):
     return datetime.combine(value, time()).astimezone()
 
 
+def _people(event):
+    """Names of the invited people. An address alone is not a name."""
+    guests = [event.get("ORGANIZER"), *(g if isinstance(g := event.get("ATTENDEE") or [], list) else [g])]
+    names = (str(getattr(guest, "params", {}).get("CN", "")).strip(' "') for guest in guests if guest)
+    return list(dict.fromkeys(" ".join(n.split())[:80] for n in names if n and "@" not in n))[:40]
+
+
 def _starts(event, begin, end):
     """Occurrences inside the window, repeating events included."""
     start = event.get("DTSTART").dt
@@ -76,7 +83,7 @@ def events(data, days=14, now=None):
         for when in _starts(event, begin, end):
             if not event.get("RECURRENCE-ID") and (str(event.get("UID")), when) in moved:
                 continue
-            rows.append({"title": str(event.get("SUMMARY", "")), "start": when.isoformat(), "platform": platform, "link": link})
+            rows.append({"title": str(event.get("SUMMARY", "")), "start": when.isoformat(), "platform": platform, "link": link, "people": _people(event)})
     return sorted(rows, key=lambda r: r["start"])
 
 

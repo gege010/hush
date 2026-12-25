@@ -92,7 +92,10 @@ def main():
     if "--quit" in sys.argv:
         return system.quit_running()
     link = next((uid for a in sys.argv[1:] if (uid := system.linked(a))), "")
-    if system.knock(b"open " + link.encode() if link else b"show") is not None:          # two copies must not share one library
+    order = next((a[2:].encode() for a in sys.argv[1:] if a in ("--record", "--finish")), b"")
+    if system.knock(order or (b"open " + link.encode() if link else b"show")) is not None:          # two copies must not share one library
+        return 0
+    if order == b"finish":          # nothing is running, so nothing is being recorded
         return 0
     system.keep_log()
     first.setQuitOnLastWindowClosed(False)          # Main.qml decides: closing may only hide the window
@@ -104,6 +107,10 @@ def main():
                 return b"recording"
             from PySide6.QtCore import QTimer
             QTimer.singleShot(50, lambda: first.exit(0))          # quit() would ask the window, which only hides
+        elif word == b"record":          # for a key on the desk or a script. A link on a web page cannot do this
+            backend.on_main(lambda: backend.record("", ""))
+        elif word == b"finish":
+            backend.on_main(lambda: backend.finish(True))
         elif word != b"alive":
             if word.startswith(b"open "):
                 backend.follow(word[5:].decode("ascii", "ignore"))
@@ -113,6 +120,8 @@ def main():
     window = engine.rootObjects()[0]
     if link:
         backend.follow(link)
+    if order == b"record":
+        backend.on_main(lambda: backend.record("", ""))
     first.commitDataRequest.connect(lambda _: window.setProperty("leaving", True))          # Windows is signing out
     code = first.exec()
     door.close()
