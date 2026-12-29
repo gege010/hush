@@ -77,7 +77,7 @@ def head(language, mode):
     # It plays through once and then rests, and stays still for people who asked for less motion.
     style = "@media(prefers-reduced-motion:no-preference){.v{animation:v 1.5s cubic-bezier(.3,0,.2,1) both}@keyframes v{0%{transform:scaleY(.01)}45%{transform:scaleY(1.12)}70%{transform:scaleY(.9)}100%{transform:none}}}"
     name = f"Hush. {' '.join(lines)}"
-    (docs / f"head-{mode}{'.id' if language == 'id' else ''}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDE} {TALL}" role="img" aria-label="{name}"><style>{style}</style>{"".join(parts)}</svg>\n', encoding="utf-8", newline="\n")
+    (docs / f"head-{mode}{'.id' if language == 'id' else ''}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{WIDE}" height="{TALL}" viewBox="0 0 {WIDE} {TALL}" role="img" aria-label="{name}"><style>{style}</style>{"".join(parts)}</svg>\n', encoding="utf-8", newline="\n")
 
 
 def screens(job):
