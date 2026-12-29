@@ -19,7 +19,9 @@ import traceback
 sys.excepthook = lambda *e: (traceback.print_exception(*e), os._exit(1))
 from hush import audio, library, notes
 from hush.app import build
-from sample import NOTES, TALK
+import sample
+TALK, NOTES = (sample.TALK, sample.NOTES) if language == "id" else (sample.TALK_EN, sample.NOTES_EN)
+NAME = "Peluncuran aplikasi Kebun" if language == "id" else "Kebun app launch"
 
 out.mkdir(parents=True, exist_ok=True)
 lib = library.Library(paths.library_dir())
@@ -28,13 +30,17 @@ for title, place, talk in (("Riset pengguna kota" if language == "id" else "City
     part = [r | {"speaker": "ABCDE"[i % talk]} for i, r in enumerate(library.parse_transcript(TALK))][talk:]
     lib.set_segments(other, part)
     lib.update(other, duration=158)
-uid = lib.new("Peluncuran aplikasi Kebun", "Google Meet", folder="Kebun")
+uid = lib.new(NAME, "Google Meet", folder="Kebun")
 rows = library.parse_transcript(TALK)
 rows[-1]["end"] = 158
 lib.set_segments(uid, rows)
-lib.update(uid, notes=NOTES, duration=160, jottings="[01:20] Tanya Sari soal survei harga")
+lib.update(uid, notes=NOTES, duration=160, jottings="[01:20] Tanya Sari soal survei harga" if language == "id" else "[01:20] Ask Sari about the price survey")
 lib.set_tasks(uid, notes.tasks_from(NOTES))
-lib.remember(uid, "Kapan aplikasinya diluncurkan?", "Tanggal 15 Januari, dengan sinkronisasi offline sebagai versi beta [1].", '[{"meeting":"%s","start":58,"title":"Peluncuran aplikasi Kebun","label":"00:58"}]' % uid)
+asked_, said = ("Kapan aplikasinya diluncurkan?", "Tanggal 15 Januari, dengan sinkronisasi offline sebagai versi beta [1].") if language == "id" else ("When does the app launch?", "On 15 January, with offline sync as a beta [1].")
+more = ("Apa yang masih harus dikerjakan Dimas?", "Menjadwalkan uji beban ulang minggu depan [1]. Target angkanya belum diputuskan [2].") if language == "id" else ("What does Dimas still have to do?", "Plan another load test next week [1]. The number to aim for has not been decided [2].")
+for scope in (uid, "*"):
+    lib.remember(scope, asked_, said, '[{"meeting":"%s","start":58,"title":"%s","label":"00:58"}]' % (uid, NAME))
+lib.remember("*", *more, '[{"meeting":"%s","start":131,"title":"%s","label":"02:11"},{"meeting":"%s","start":149,"title":"%s","label":"02:29"}]' % (uid, NAME, uid, NAME))
 noise = np.random.default_rng(4)
 wav = audio.WavFile(lib.folder(uid) / "mic.wav")
 for second in range(160):
@@ -47,6 +53,10 @@ for name in ("Dimas", "Rani"):
     lib.know_voice(name, [1.0])
 lib.update(uid, notes_before=NOTES)
 lib.close()
+if os.environ.get("PLAIN"):          # pictures for everyone do not name the devices of this computer
+    audio.microphones = lambda *a: [{"index": 0, "name": "Microphone"}]
+    audio.default_microphone = lambda mics: mics[0]
+    audio.speakers = lambda *a: [{"index": 1, "name": "Headphones"}]
 app, engine, hush = build(background=False)
 hush.set("ui_language", language)
 hush.set("appearance", look)
@@ -90,7 +100,7 @@ for page in pages:
             hush.rec, hush.rec_uid = Fake(home), uid
             hush.rec.began = time.monotonic() - 754
             hush.live = object()
-            hush.rec_lines = [r | {"clock": library.clock(r["start"]), "voice": i % 2} for i, r in enumerate(rows[:6])]
+            hush.rec_lines = [r | {"clock": library.clock(r["start"]), "voice": ["Rani", "Dimas", "Sari"].index(r["speaker"])} for i, r in enumerate(rows[:6])]
             hush.ticker.start()
             hush.recordingChanged.emit(); hush.linesChanged.emit()
         else:

@@ -37,3 +37,42 @@ NOTES = """Peluncuran aplikasi Kebun tetap 15 Januari. Sinkronisasi offline ikut
 
 ## Pertanyaan terbuka
 - Berapa target pengguna untuk uji beban? [02:29]"""
+
+TALK_EN = """[00:04] Rani · All right, let's start. Today is about the launch of the Kebun app, still planned for the middle of January.
+[00:15] Dimas · On the technical side the watering reminder is done. Offline sync is not: there is still a bug when people change phones.
+[00:31] Rani · How bad is it?
+[00:35] Dimas · Nothing gets lost, it only shows up twice. I think it needs four working days.
+[00:46] Sari · So is the fifteenth still safe? I have the promotion planned from the twelfth.
+[00:58] Rani · Let's decide it like this: we launch on the fifteenth of January, and offline sync ships as a beta.
+[01:12] Dimas · Agreed. I will finish the data repair by Friday.
+[01:20] Sari · On the price, the survey says people are happier with four dollars a month than with six.
+[01:34] Rani · Four dollars it is, and we look at it again after three months.
+[01:42] Sari · Good. I will update the pricing page and send the team a draft tomorrow morning.
+[01:52] Dimas · One more thing, can our server take a busy launch? The last load test stopped at two thousand people at once.
+[02:05] Rani · I don't know. Could you plan another load test?
+[02:11] Dimas · Yes, next week, but I don't know which number we should aim for.
+[02:20] Sari · I will look up the traffic from last year's campaign first.
+[02:29] Rani · Fine. So the target is still open, and we come back to it on Monday. Thank you, everyone."""
+
+NOTES_EN = """The Kebun app launches on 15 January. Offline sync ships as a beta, because data still shows up twice when people change phones.
+
+## Technical state
+- The watering reminder is done. [00:15]
+- Repairing the doubled data needs about four working days. [00:35]
+- The last load test stopped at 2,000 people at once. [01:52]
+
+## Price
+- The survey says people are happier with $4 than with $6. [01:20]
+
+## Decisions
+- Launch stays on 15 January, with offline sync as a beta. [00:58]
+- $4 a month, looked at again after three months. [01:34]
+
+## Action items
+- [x] Finish the data repair (Dimas · Friday) [01:12]
+- [ ] Update the pricing page and send the team a draft (Sari · tomorrow morning) [01:42]
+- [ ] Plan another load test (Dimas · next week) [02:11]
+- [ ] Look up the traffic from last year's campaign (Sari) [02:20]
+
+## Open questions
+- How many people should the load test aim for? [02:29]"""

@@ -24,6 +24,7 @@ Python 3.11, PySide6 with QML, SQLite. Interface in Indonesian and English. Talk
 .venv/Scripts/python scripts/screens.py OUT light id home meeting settings:2   screenshots with sample data (LOOK="room=theatre line=bars" for a look)
 .venv/Scripts/python scripts/check_clicks.py PAGE...           the real mouse on every button (touch/PAGE: lines, names, sliders), sample data only
 .venv/Scripts/python scripts/icons.py                          rebuild icons from assets/hush.svg
+.venv/Scripts/python scripts/readme.py [heads]                every picture in both READMEs, light and dark (heads: only the drawn header)
 .venv/Scripts/python -m PyInstaller --noconfirm Hush.spec      build dist/Hush
 ```
 
